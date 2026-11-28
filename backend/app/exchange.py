@@ -1,0 +1,308 @@
+"""EduExchange: request-first exchange of used learning materials.
+
+Rules set every band, match and credit amount. The only learned-style step is
+character n-gram TF-IDF similarity, used to match differently written titles.
+"""
+import os
+import re
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Literal
+
+import pandas as pd
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+
+DB_PATH = Path(os.getenv("EXCHANGE_DB", Path(__file__).resolve().parents[1] / "exchange.db"))
+
+BASE_CREDITS = 10      # per book, Impact Mode, before multipliers
+LOCAL_CREDITS = 2      # per book, Local Mode, flat
+DAILY_CAP = 1000       # per donor per day
+MIN_MATCH = 0.25
+CONDITION_FACTOR = {"Like New": 1.0, "Good": 0.9, "Acceptable": 0.75}
+CONDITION_ORDER = ["Acceptable", "Good", "Like New"]
+ABBREVIATIONS = {
+    "phy": "physics", "phys": "physics", "chem": "chemistry", "bio": "biology",
+    "math": "mathematics", "maths": "mathematics", "eng": "english",
+    "econ": "economics", "govt": "government", "lit": "literature",
+    "agric": "agriculture", "geo": "geography", "bk": "book", "txtbk": "textbook",
+}
+FILLER = {"book", "books", "textbook", "textbooks", "the", "for", "a", "of"}
+
+Mode = Literal["impact", "local"]
+Condition = Literal["Like New", "Good", "Acceptable"]
+Level = Literal["Primary 1-3", "Primary 4-6", "JSS1", "JSS2", "JSS3", "SS1", "SS2", "SS3", "University"]
+
+
+class Base(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class NewRequest(Base):
+    mode: Mode
+    requester: str = Field(min_length=2, max_length=60)
+    country: str = Field(min_length=2, max_length=60)
+    area: str = Field(min_length=2, max_length=60)
+    title: str = Field(min_length=2, max_length=100)
+    level: Level
+    syllabus: str = Field(min_length=2, max_length=40)
+    quantity: int = Field(ge=1, le=500)
+
+
+class NewListing(Base):
+    donor: str = Field(min_length=2, max_length=60)
+    country: str = Field(min_length=2, max_length=60)
+    area: str = Field(min_length=2, max_length=60)
+    title: str = Field(min_length=2, max_length=100)
+    level: Level
+    syllabus: str = Field(min_length=2, max_length=40)
+    edition_year: int = Field(ge=1990, le=2027)
+    condition: Condition
+    quantity: int = Field(ge=1, le=500)
+
+
+class NewDelivery(Base):
+    request_id: int
+    listing_id: int
+
+
+class Receipt(Base):
+    received_condition: Literal["Like New", "Good", "Acceptable", "Not usable"]
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY, mode TEXT, requester TEXT, country TEXT,
+  area TEXT, title TEXT, level TEXT, syllabus TEXT, quantity INTEGER, remaining INTEGER, verified INTEGER);
+CREATE TABLE IF NOT EXISTS listings(id INTEGER PRIMARY KEY, donor TEXT, country TEXT, area TEXT, title TEXT,
+  level TEXT, syllabus TEXT, edition_year INTEGER, condition TEXT, quantity INTEGER, available INTEGER);
+CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY, request_id INTEGER, listing_id INTEGER,
+  quantity INTEGER, match_score REAL, multiplier INTEGER, credits INTEGER, status TEXT,
+  created TEXT DEFAULT CURRENT_TIMESTAMP);
+"""
+
+
+@contextmanager
+def db():
+    con = sqlite3.connect(DB_PATH, timeout=10)
+    con.row_factory = sqlite3.Row
+    try:
+        with con:  # commits on success, rolls back on error
+            yield con
+    finally:
+        con.close()
+
+
+def normalise(text: str) -> str:
+    words = re.findall(r"[a-z]+|\d+", text.lower())
+    words = [ABBREVIATIONS.get(w, w) for w in words]
+    return " ".join(w for w in words if w not in FILLER)
+
+
+def similarity(a: str, b: str) -> float:
+    a, b = normalise(a), normalise(b)
+    if not a or not b:
+        return 0.0
+    vectors = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4)).fit_transform([a, b])
+    return float(cosine_similarity(vectors[0], vectors[1])[0, 0])
+
+
+def same(a: str, b: str) -> bool:
+    return a.strip().casefold() == b.strip().casefold()
+
+
+def seed(con):
+    """Clearly fictional sample data so the demo is never empty."""
+    if con.execute("SELECT COUNT(*) FROM requests").fetchone()[0]:
+        return
+    requests = [
+        ("impact", "Sample School A", "Nigeria", "Kebbi", "SS2 Physics textbook", "SS2", "WAEC", 20),
+        ("impact", "Sample School B", "Chad", "N'Djamena", "Mathematics", "JSS1", "National", 30),
+        ("impact", "Sample School C", "Ghana", "Tamale", "English", "JSS2", "WAEC", 15),
+        ("local", "Sample Student", "Nigeria", "Okota", "Chemistry", "SS2", "WAEC", 1),
+    ]
+    for r in requests:
+        con.execute("INSERT INTO requests(mode,requester,country,area,title,level,syllabus,quantity,remaining,verified)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,1)", (*r, r[-1]))
+    listings = [
+        ("Sample Donor", "Nigeria", "Yaba", "Phy book SS2", "SS2", "WAEC", 2021, "Good", 12),
+        ("Sample Neighbour", "Nigeria", "Okota", "Chem textbook", "SS2", "WAEC", 2022, "Like New", 1),
+    ]
+    for x in listings:
+        con.execute("INSERT INTO listings(donor,country,area,title,level,syllabus,edition_year,condition,quantity,available)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,?)", (*x, x[-1]))
+
+
+def create_router(profiles: pd.DataFrame) -> APIRouter:
+    router = APIRouter(prefix="/api/exchange", tags=["exchange"])
+    by_name = {str(r["entity"]).casefold(): r for r in profiles.to_dict("records")}
+
+    with db() as con:
+        con.executescript(SCHEMA)
+        seed(con)
+
+    def need(country: str) -> dict:
+        row = by_name.get(country.casefold())
+        if row is None or pd.isna(row["priority_index"]):
+            return {"band": "Insufficient data", "multiplier": 1, "score": None, "confidence": "Low",
+                    "reason": "Not enough data to score this country, so no bonus applies."}
+        score = float(row["priority_index"])
+        band, multiplier = ("Critical", 3) if score >= 66.7 else ("Moderate", 2) if score >= 33.3 else ("Low", 1)
+        facts = []
+        if pd.notna(row.get("no_formal_education_pct")):
+            facts.append(f"{row['no_formal_education_pct']:.0f}% have no formal education ({int(row['basic_year'])})")
+        if pd.notna(row.get("learning_adjusted_years")):
+            facts.append(f"{row['learning_adjusted_years']:.1f} learning-adjusted school years ({int(row['lays_year'])})")
+        if pd.notna(row.get("gender_gap_pp")):
+            facts.append(f"{row['gender_gap_pp']:.1f}-point gender enrolment gap ({int(row['gender_year'])})")
+        return {"band": band, "multiplier": multiplier, "score": round(score, 1),
+                "confidence": row["data_confidence"],
+                "reason": f"{band}: country score {score:.0f}/100. " + "; ".join(facts) + "."}
+
+    def get(con, table: str, item_id: int) -> dict:
+        row = con.execute(f"SELECT * FROM {table} WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, f"{table[:-1].title()} {item_id} not found")
+        return dict(row)
+
+    def match_score(request: dict, listing: dict):
+        """Return a 0-1 score, or None if a hard rule rules the listing out."""
+        if listing["available"] < 1 or listing["level"] != request["level"]:
+            return None
+        if not same(listing["syllabus"], request["syllabus"]) or same(listing["donor"], request["requester"]):
+            return None
+        if request["mode"] == "local" and not (same(listing["area"], request["area"])
+                                               and same(listing["country"], request["country"])):
+            return None
+        score = similarity(request["title"], listing["title"])
+        return score if score >= MIN_MATCH else None
+
+    def credits_for(mode, quantity, multiplier, score, condition) -> int:
+        if mode == "local":
+            return LOCAL_CREDITS * quantity
+        quality = 1.0 if score >= 0.6 else 0.8
+        return round(BASE_CREDITS * quantity * multiplier * quality * CONDITION_FACTOR[condition])
+
+    @router.get("/need/{country}")
+    def need_endpoint(country: str):
+        return need(country)
+
+    @router.get("/requests")
+    def list_requests():
+        with db() as con:
+            rows = [dict(r) for r in con.execute("SELECT * FROM requests WHERE remaining>0")]
+        for r in rows:
+            r["need"] = need(r["country"])
+        return sorted(rows, key=lambda r: (r["mode"] != "impact", -(r["need"]["score"] or -1), r["id"]))
+
+    @router.post("/requests", status_code=201)
+    def add_request(body: NewRequest):
+        data = body.model_dump()
+        # Impact requests wait for verification before anything can be sent.
+        data.update(remaining=body.quantity, verified=int(body.mode == "local"))
+        with db() as con:
+            cur = con.execute(f"INSERT INTO requests({','.join(data)}) VALUES({','.join('?' * len(data))})",
+                              tuple(data.values()))
+            return get(con, "requests", cur.lastrowid)
+
+    @router.post("/requests/{request_id}/verify")
+    def verify(request_id: int):
+        """Demo stand-in for a hub or NGO confirming that a school exists."""
+        with db() as con:
+            get(con, "requests", request_id)
+            con.execute("UPDATE requests SET verified=1 WHERE id=?", (request_id,))
+            return get(con, "requests", request_id)
+
+    @router.get("/requests/{request_id}/matches")
+    def matches(request_id: int):
+        with db() as con:
+            request = get(con, "requests", request_id)
+            listings = [dict(r) for r in con.execute("SELECT * FROM listings WHERE available>0")]
+        found = []
+        for listing in listings:
+            score = match_score(request, listing)
+            if score is not None:
+                quantity = min(request["remaining"], listing["available"])
+                found.append({**listing, "match_score": round(score, 2), "send_quantity": quantity,
+                              "estimated_credits": credits_for(request["mode"], quantity,
+                                                               need(request["country"])["multiplier"],
+                                                               score, listing["condition"])})
+        return sorted(found, key=lambda x: (-x["match_score"], -CONDITION_ORDER.index(x["condition"])))
+
+    @router.post("/listings", status_code=201)
+    def add_listing(body: NewListing):
+        data = body.model_dump()
+        data["available"] = body.quantity
+        with db() as con:
+            cur = con.execute(f"INSERT INTO listings({','.join(data)}) VALUES({','.join('?' * len(data))})",
+                              tuple(data.values()))
+            return get(con, "listings", cur.lastrowid)
+
+    @router.post("/deliveries", status_code=201)
+    def send(body: NewDelivery):
+        with db() as con:
+            con.execute("BEGIN IMMEDIATE")  # stops two people sending the same books
+            request = get(con, "requests", body.request_id)
+            listing = get(con, "listings", body.listing_id)
+            if not request["verified"]:
+                raise HTTPException(409, "This school has not been verified yet.")
+            score = match_score(request, listing)
+            quantity = min(request["remaining"], listing["available"])
+            if score is None or quantity < 1:
+                raise HTTPException(409, "This listing no longer matches the request.")
+            multiplier = need(request["country"])["multiplier"] if request["mode"] == "impact" else 1
+            credits = credits_for(request["mode"], quantity, multiplier, score, listing["condition"])
+            used = con.execute(
+                "SELECT COALESCE(SUM(d.credits),0) FROM deliveries d JOIN listings l ON l.id=d.listing_id "
+                "WHERE lower(l.donor)=lower(?) AND d.status!='disputed' AND date(d.created)=date('now')",
+                (listing["donor"],)).fetchone()[0]
+            credits = max(0, min(credits, DAILY_CAP - used))
+            cur = con.execute("INSERT INTO deliveries(request_id,listing_id,quantity,match_score,multiplier,credits,status)"
+                              " VALUES(?,?,?,?,?,?,'pending')",
+                              (request["id"], listing["id"], quantity, round(score, 2), multiplier, credits))
+            con.execute("UPDATE requests SET remaining=remaining-? WHERE id=?", (quantity, request["id"]))
+            con.execute("UPDATE listings SET available=available-? WHERE id=?", (quantity, listing["id"]))
+            return get(con, "deliveries", cur.lastrowid)
+
+    @router.get("/deliveries")
+    def list_deliveries():
+        with db() as con:
+            return [dict(r) for r in con.execute(
+                "SELECT d.*, r.requester, r.mode, r.country, l.donor, l.title, l.condition FROM deliveries d "
+                "JOIN requests r ON r.id=d.request_id JOIN listings l ON l.id=d.listing_id ORDER BY d.id DESC")]
+
+    @router.post("/deliveries/{delivery_id}/confirm")
+    def confirm(delivery_id: int, body: Receipt):
+        with db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            delivery = get(con, "deliveries", delivery_id)
+            if delivery["status"] != "pending":
+                raise HTTPException(409, "This delivery has already been closed.")
+            listing = get(con, "listings", delivery["listing_id"])
+            if body.received_condition == "Not usable":
+                # Credits are voided and the school's need goes back into the feed.
+                con.execute("UPDATE deliveries SET status='disputed', credits=0 WHERE id=?", (delivery_id,))
+                con.execute("UPDATE requests SET remaining=remaining+? WHERE id=?",
+                            (delivery["quantity"], delivery["request_id"]))
+            else:
+                credits = delivery["credits"]
+                worse = CONDITION_ORDER.index(body.received_condition) < CONDITION_ORDER.index(listing["condition"])
+                mode = get(con, "requests", delivery["request_id"])["mode"]
+                if worse and mode == "impact":
+                    ratio = CONDITION_FACTOR[body.received_condition] / CONDITION_FACTOR[listing["condition"]]
+                    credits = round(credits * ratio)
+                con.execute("UPDATE deliveries SET status='released', credits=? WHERE id=?", (credits, delivery_id))
+            return get(con, "deliveries", delivery_id)
+
+    @router.get("/stats")
+    def stats():
+        rows = list_deliveries()
+        done = [r for r in rows if r["status"] == "released"]
+        return {"books_reused": sum(r["quantity"] for r in done),
+                "critical_books": sum(r["quantity"] for r in done if r["mode"] == "impact" and r["multiplier"] == 3),
+                "credits_released": sum(r["credits"] for r in done),
+                "credits_pending": sum(r["credits"] for r in rows if r["status"] == "pending")}
+
+    return router
