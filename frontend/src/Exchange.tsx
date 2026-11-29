@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import './exchange.css';
+import Learning from './Learning';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const X = `${API}/api/exchange`;
@@ -10,10 +11,11 @@ type Need = { band: string; multiplier: number; reason: string; confidence: stri
 type Req = { id: number; mode: 'impact' | 'local'; requester: string; country: string; area: string; title: string;
   level: string; syllabus: string; remaining: number; verified: number; need: Need };
 type Match = { id: number; donor: string; area: string; country: string; title: string; condition: string;
-  edition_year: number; match_score: number; send_quantity: number; estimated_credits: number };
+  edition_year: number; why: string; match_score: number; send_quantity: number; estimated_credits: number };
 type Delivery = { id: number; requester: string; donor: string; title: string; quantity: number; credits: number;
-  status: string; condition: string };
-type Stats = { books_reused: number; critical_books: number; credits_released: number; credits_pending: number };
+  status: string; condition: string; mode: string };
+type Stats = { books_reused: number; critical_books: number; credits_released: number; credits_pending: number;
+  fulfilment_rate: number | null; usable_rate: number | null };
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(X + path, body === undefined ? undefined : {
@@ -96,6 +98,8 @@ export default function Exchange({ countries }: { countries: { entity: string }[
         <div><span>Sent to Critical-band countries</span><b>{stats?.critical_books ?? '—'}</b></div>
         <div><span>Credits released</span><b>{stats?.credits_released ?? '—'}</b></div>
         <div><span>Credits pending</span><b>{stats?.credits_pending ?? '—'}</b></div>
+        <div><span>Fulfilment rate</span><b>{stats?.fulfilment_rate != null ? `${stats.fulfilment_rate}%` : '—'}</b></div>
+        <div><span>Usable delivery rate</span><b>{stats?.usable_rate != null ? `${stats.usable_rate}%` : '—'}</b></div>
       </div>
       <div className="ex-tabs">
         {([['requests', 'Requests'], ['request', 'Post a request'], ['list', 'List a book'], ['deliveries', 'Deliveries']] as const)
@@ -127,8 +131,8 @@ export default function Exchange({ countries }: { countries: { entity: string }[
             ? <p>No matching books yet. Level and syllabus must match; local requests also need the same area.</p>
             : matches.map(m => (
               <div className="ex-row ex-match" key={m.id}>
-                <p><b>{m.title}</b> · {m.condition}, {m.edition_year} edition · {m.donor}, {m.area} ·{' '}
-                  {Math.round(m.match_score * 100)}% title match</p>
+                <p><b>{m.title}</b> · {m.condition}, {m.edition_year} edition · {m.donor}, {m.area}
+                  <br />Why this match: {m.why}.</p>
                 <button className="primary" onClick={() => send(r.id, m.id)}>
                   Send {m.send_quantity} for {m.estimated_credits} credits
                 </button>
@@ -166,6 +170,7 @@ export default function Exchange({ countries }: { countries: { entity: string }[
           <div className="panel ex-card" key={d.id}>
             <div className="ex-row"><b>{d.quantity} × {d.title} → {d.requester}</b><span className="band">{d.status}</span></div>
             <p>From {d.donor} · listed as {d.condition} · {d.credits} credits</p>
+            {d.mode === 'impact' && <Learning deliveryId={d.id} status={d.status} />}
             {d.status === 'pending' && (
               <div className="ex-tabs">
                 <span className="subtext">Recipient: condition received?</span>
