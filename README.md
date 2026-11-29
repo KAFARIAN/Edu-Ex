@@ -1,4 +1,4 @@
-# EduExchange
+# Edu-Ex
 
 Used learning materials, sent where they are needed most.
 Team Vident · 10Alytics Global Hackathon 2026 · Education track · SDG 12
@@ -7,7 +7,7 @@ Team Vident · 10Alytics Global Hackathon 2026 · Education track · SDG 12
 **Live app:** [add link]
 
 ## Problem
-Learning need is uneven, and usable materials can sit unused while other learners go without. EduExchange is a request-first exchange that prioritises school donations using education data, and records what happens after delivery.
+Learning need is uneven, and usable materials can sit unused while other learners go without. Edu-Ex is a request-first exchange that prioritises school donations using education data, and records what happens after delivery.
 
 ## Features
 - Requests and listings, with Impact (school donation) and Local (same-area swap) modes

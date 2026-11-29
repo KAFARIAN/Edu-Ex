@@ -1,4 +1,4 @@
-"""EduExchange: request-first exchange of used learning materials.
+"""Edu-Ex: request-first exchange of used learning materials.
 
 Rules set every band, match and credit amount. The only learned-style step is
 character n-gram TF-IDF similarity, used to match differently written titles.

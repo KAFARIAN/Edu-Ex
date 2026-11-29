@@ -49,7 +49,7 @@ export function Splash() {
   return (
     <div className="splash" role="status">
       <div className="brand-mark"><GraduationCap size={26} /></div>
-      <h2>EduExchange</h2>
+      <h2>Edu-Ex</h2>
       <p>Donate or swap learning materials, and send help where it is needed most.</p>
     </div>
   );
@@ -262,7 +262,7 @@ export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'ov
       ...rows.map(r => [r.country, r.area, r.score?.toFixed(1), r.requested, r.delivered])];
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([lines.map(l => l.map(quote).join(',')).join('\n')], { type: 'text/csv' }));
-    link.download = 'eduexchange-demand.csv';
+    link.download = 'edu-ex-demand.csv';
     link.click();
     URL.revokeObjectURL(link.href);
   };
