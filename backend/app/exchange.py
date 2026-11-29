@@ -18,7 +18,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 DB_PATH = Path(os.getenv("EXCHANGE_DB", Path(__file__).resolve().parents[1] / "exchange.db"))
 
-BASE_CREDITS = 10      # per book, Impact Mode, before multipliers
+BASE_CREDITS = {"Books": 10, "Past questions": 5, "Materials": 5}  # per item, Impact Mode, before multipliers
 LOCAL_CREDITS = 2      # per book, Local Mode, flat
 DAILY_CAP = 1000       # per donor per day
 MIN_MATCH = 0.25
@@ -33,6 +33,7 @@ ABBREVIATIONS = {
 FILLER = {"book", "books", "textbook", "textbooks", "the", "for", "a", "of"}
 
 Mode = Literal["impact", "local"]
+Category = Literal["Books", "Past questions", "Materials"]
 Condition = Literal["Like New", "Good", "Acceptable"]
 Level = Literal["Primary 1-3", "Primary 4-6", "JSS1", "JSS2", "JSS3", "SS1", "SS2", "SS3", "University"]
 
@@ -50,6 +51,7 @@ class NewRequest(Base):
     level: Level
     syllabus: str = Field(min_length=2, max_length=40)
     quantity: int = Field(ge=1, le=500)
+    category: Category = "Books"
 
 
 class NewListing(Base):
@@ -62,6 +64,7 @@ class NewListing(Base):
     edition_year: int = Field(ge=1990, le=2027)
     condition: Condition
     quantity: int = Field(ge=1, le=500)
+    category: Category = "Books"
 
 
 class NewDelivery(Base):
@@ -113,6 +116,13 @@ def same(a: str, b: str) -> bool:
     return a.strip().casefold() == b.strip().casefold()
 
 
+def add_category_column(con):
+    """Upgrades a database created before categories existed."""
+    for table in ("requests", "listings"):
+        if "category" not in [c[1] for c in con.execute(f"PRAGMA table_info({table})")]:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN category TEXT NOT NULL DEFAULT 'Books'")
+
+
 def seed(con):
     """Clearly fictional sample data so the demo is never empty."""
     if con.execute("SELECT COUNT(*) FROM requests").fetchone()[0]:
@@ -126,6 +136,14 @@ def seed(con):
     for r in requests:
         con.execute("INSERT INTO requests(mode,requester,country,area,title,level,syllabus,quantity,remaining,verified)"
                     " VALUES(?,?,?,?,?,?,?,?,?,1)", (*r, r[-1]))
+    extra = [
+        ("local", "Sample Student", "Nigeria", "Ikeja", "Physics past questions", "SS3", "WAEC", 1, "Past questions"),
+        ("impact", "Sample School A", "Nigeria", "Kebbi", "Mathematics past questions", "SS3", "WAEC", 25, "Past questions"),
+        ("impact", "Sample School B", "Chad", "N'Djamena", "Geometry sets", "JSS1", "National", 30, "Materials"),
+    ]
+    for r in extra:
+        con.execute("INSERT INTO requests(mode,requester,country,area,title,level,syllabus,quantity,category,remaining,verified)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,?,1)", (*r, r[7]))
     listings = [
         ("Sample Donor", "Nigeria", "Yaba", "Phy book SS2", "SS2", "WAEC", 2021, "Good", 12),
         ("Sample Neighbour", "Nigeria", "Okota", "Chem textbook", "SS2", "WAEC", 2022, "Like New", 1),
@@ -141,6 +159,7 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
 
     with db() as con:
         con.executescript(SCHEMA)
+        add_category_column(con)
         seed(con)
 
     def need(country: str) -> dict:
@@ -169,7 +188,7 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
 
     def match_score(request: dict, listing: dict):
         """Return a 0-1 score, or None if a hard rule rules the listing out."""
-        if listing["available"] < 1 or listing["level"] != request["level"]:
+        if listing["available"] < 1 or listing["level"] != request["level"] or listing["category"] != request["category"]:
             return None
         if not same(listing["syllabus"], request["syllabus"]) or same(listing["donor"], request["requester"]):
             return None
@@ -179,15 +198,18 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         score = similarity(request["title"], listing["title"])
         return score if score >= MIN_MATCH else None
 
-    def credits_for(mode, quantity, multiplier, score, condition) -> int:
+    def credits_for(mode, quantity, multiplier, score, condition, category) -> int:
         if mode == "local":
             return LOCAL_CREDITS * quantity
         quality = 1.0 if score >= 0.6 else 0.8
-        return round(BASE_CREDITS * quantity * multiplier * quality * CONDITION_FACTOR[condition])
+        return round(BASE_CREDITS[category] * quantity * multiplier * quality * CONDITION_FACTOR[condition])
 
     @router.get("/need/{country}")
     def need_endpoint(country: str):
-        return need(country)
+        result = need(country)
+        # Credits per item in "Like New" condition with a close title match.
+        result["rates"] = {name: base * result["multiplier"] for name, base in BASE_CREDITS.items()}
+        return result
 
     @router.get("/requests")
     def list_requests():
@@ -226,7 +248,7 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
             if score is not None:
                 quantity = min(request["remaining"], listing["available"])
                 why = ["Same class level and syllabus", f"{round(score * 100)}% title similarity",
-                       f"{listing['condition']} condition", f"covers {quantity} of {request['remaining']} books needed"]
+                       f"{listing['condition']} condition", f"covers {quantity} of {request['remaining']} items needed"]
                 if request["mode"] == "local":
                     why.append("same area")
                 else:
@@ -236,7 +258,7 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
                 found.append({**listing, "why": "; ".join(why), "match_score": round(score, 2), "send_quantity": quantity,
                               "estimated_credits": credits_for(request["mode"], quantity,
                                                                need(request["country"])["multiplier"],
-                                                               score, listing["condition"])})
+                                                               score, listing["condition"], request["category"])})
         return sorted(found, key=lambda x: (-x["match_score"], -CONDITION_ORDER.index(x["condition"])))
 
     @router.post("/listings", status_code=201)
@@ -261,7 +283,7 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
             if score is None or quantity < 1:
                 raise HTTPException(409, "This listing no longer matches the request.")
             multiplier = need(request["country"])["multiplier"] if request["mode"] == "impact" else 1
-            credits = credits_for(request["mode"], quantity, multiplier, score, listing["condition"])
+            credits = credits_for(request["mode"], quantity, multiplier, score, listing["condition"], request["category"])
             used = con.execute(
                 "SELECT COALESCE(SUM(d.credits),0) FROM deliveries d JOIN listings l ON l.id=d.listing_id "
                 "WHERE lower(l.donor)=lower(?) AND d.status!='disputed' AND date(d.created)=date('now')",
@@ -278,7 +300,7 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
     def list_deliveries():
         with db() as con:
             return [dict(r) for r in con.execute(
-                "SELECT d.*, r.requester, r.mode, r.country, l.donor, l.title, l.condition FROM deliveries d "
+                "SELECT d.*, r.requester, r.mode, r.country, r.area, r.category, l.donor, l.title, l.condition FROM deliveries d "
                 "JOIN requests r ON r.id=d.request_id JOIN listings l ON l.id=d.listing_id ORDER BY d.id DESC")]
 
     @router.post("/deliveries/{delivery_id}/confirm")

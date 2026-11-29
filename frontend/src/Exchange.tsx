@@ -31,8 +31,10 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 const bandClass = (band: string) =>
   `band ${band === 'Critical' ? 'high' : band === 'Moderate' ? 'moderate' : band === 'Low' ? 'lower' : 'insufficient-data'}`;
 
-export default function Exchange({ countries }: { countries: { entity: string }[] }) {
-  const [view, setView] = useState<'requests' | 'request' | 'list' | 'deliveries'>('requests');
+export type ActivityView = 'requests' | 'request' | 'list' | 'deliveries';
+
+export default function Exchange({ countries, initialView = 'requests' }: { countries: { entity: string }[]; initialView?: ActivityView }) {
+  const [view, setView] = useState<ActivityView>(initialView);
   const [requests, setRequests] = useState<Req[]>([]);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -84,17 +86,18 @@ export default function Exchange({ countries }: { countries: { entity: string }[
         {countries.map(c => c.entity).sort().map(c => <option key={c}>{c}</option>)}
       </select></label>
       {field('area', 'Area or town (no home address)')}
-      {field('title', 'Book or subject')}
+      {select('category', 'Type', ['Books', 'Past questions', 'Materials'])}
+      {field('title', 'Item or subject')}
       {select('level', 'Class level', LEVELS)}
       {field('syllabus', 'Syllabus', { defaultValue: 'WAEC' })}
-      {field('quantity', 'Number of books', { type: 'number', min: 1, max: 500, defaultValue: 1, minLength: undefined })}
+      {field('quantity', 'Quantity', { type: 'number', min: 1, max: 500, defaultValue: 1, minLength: undefined })}
     </>
   );
 
   return (
     <section className="exchange">
       <div className="detail-grid ex-stats">
-        <div><span>Books reused</span><b>{stats?.books_reused ?? '—'}</b></div>
+        <div><span>Items reused</span><b>{stats?.books_reused ?? '—'}</b></div>
         <div><span>Sent to Critical-band countries</span><b>{stats?.critical_books ?? '—'}</b></div>
         <div><span>Credits released</span><b>{stats?.credits_released ?? '—'}</b></div>
         <div><span>Credits pending</span><b>{stats?.credits_pending ?? '—'}</b></div>
@@ -102,7 +105,7 @@ export default function Exchange({ countries }: { countries: { entity: string }[
         <div><span>Usable delivery rate</span><b>{stats?.usable_rate != null ? `${stats.usable_rate}%` : '—'}</b></div>
       </div>
       <div className="ex-tabs">
-        {([['requests', 'Requests'], ['request', 'Post a request'], ['list', 'List a book'], ['deliveries', 'Deliveries']] as const)
+        {([['requests', 'Requests'], ['request', 'Post a request'], ['list', 'List an item'], ['deliveries', 'Deliveries']] as const)
           .map(([key, label]) => (
             <button key={key} className={view === key ? 'primary' : 'refresh'} onClick={() => { setView(key); setMessage(''); }}>
               {label}
