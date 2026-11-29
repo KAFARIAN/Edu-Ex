@@ -1,7 +1,8 @@
 """Edu-Ex: request-first exchange of used learning materials.
 
-Rules set every band, match and credit amount. The only learned-style step is
-character n-gram TF-IDF similarity, used to match differently written titles.
+Nigerian areas are scored by the model in need_model.py; other countries use the
+rule-based country score. Titles are matched with character n-gram TF-IDF
+similarity. Matching rules and the credit formula are fixed, not learned.
 """
 import os
 import re
@@ -16,10 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+from app import need_model
+
 DB_PATH = Path(os.getenv("EXCHANGE_DB", Path(__file__).resolve().parents[1] / "exchange.db"))
 
-BASE_CREDITS = {"Books": 10, "Past questions": 5, "Materials": 5}  # per item, Impact Mode, before multipliers
-LOCAL_CREDITS = 2      # per book, Local Mode, flat
+# Credits per item by typical new price: Low under N2,000, Medium N2,000-5,000, High above N5,000.
+PRICE_CREDITS = {"Low": 10, "Medium": 20, "High": 30}
 DAILY_CAP = 1000       # per donor per day
 MIN_MATCH = 0.25
 CONDITION_FACTOR = {"Like New": 1.0, "Good": 0.9, "Acceptable": 0.75}
@@ -34,6 +37,7 @@ FILLER = {"book", "books", "textbook", "textbooks", "the", "for", "a", "of"}
 
 Mode = Literal["impact", "local"]
 Category = Literal["Books", "Past questions", "Materials"]
+Price = Literal["Low", "Medium", "High"]
 Condition = Literal["Like New", "Good", "Acceptable"]
 Level = Literal["Primary 1-3", "Primary 4-6", "JSS1", "JSS2", "JSS3", "SS1", "SS2", "SS3", "University"]
 
@@ -52,6 +56,7 @@ class NewRequest(Base):
     syllabus: str = Field(min_length=2, max_length=40)
     quantity: int = Field(ge=1, le=500)
     category: Category = "Books"
+    price: Price = "Medium"
 
 
 class NewListing(Base):
@@ -65,11 +70,21 @@ class NewListing(Base):
     condition: Condition
     quantity: int = Field(ge=1, le=500)
     category: Category = "Books"
+    price: Price = "Medium"
 
 
 class NewDelivery(Base):
     request_id: int
     listing_id: int
+
+
+class NewOrder(Base):
+    buyer: str = Field(min_length=2, max_length=60)
+    listing_id: int
+
+
+class OrderReceipt(Base):
+    received: bool
 
 
 class Receipt(Base):
@@ -84,6 +99,9 @@ CREATE TABLE IF NOT EXISTS listings(id INTEGER PRIMARY KEY, donor TEXT, country 
 CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY, request_id INTEGER, listing_id INTEGER,
   quantity INTEGER, match_score REAL, multiplier INTEGER, credits INTEGER, status TEXT,
   created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, buyer TEXT, listing_id INTEGER, credits INTEGER,
+  status TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS grants(id INTEGER PRIMARY KEY, user TEXT, credits INTEGER, note TEXT);
 """
 
 
@@ -116,11 +134,20 @@ def same(a: str, b: str) -> bool:
     return a.strip().casefold() == b.strip().casefold()
 
 
-def add_category_column(con):
-    """Upgrades a database created before categories existed."""
+def same_area(a: str, b: str) -> bool:
+    """Treats "Ikeja" and "Ikeja, Lagos" as the same place."""
+    x, y = need_model.resolve(a), need_model.resolve(b)
+    return x == y if x and y and x[0] and y[0] else same(a, b)
+
+
+def add_new_columns(con):
+    """Upgrades a database created before categories and price bands existed."""
     for table in ("requests", "listings"):
-        if "category" not in [c[1] for c in con.execute(f"PRAGMA table_info({table})")]:
+        columns = [c[1] for c in con.execute(f"PRAGMA table_info({table})")]
+        if "category" not in columns:
             con.execute(f"ALTER TABLE {table} ADD COLUMN category TEXT NOT NULL DEFAULT 'Books'")
+        if "price" not in columns:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN price TEXT NOT NULL DEFAULT 'Medium'")
 
 
 def seed(con):
@@ -131,22 +158,27 @@ def seed(con):
         ("impact", "Sample School A", "Nigeria", "Kebbi", "SS2 Physics textbook", "SS2", "WAEC", 20),
         ("impact", "Sample School B", "Chad", "N'Djamena", "Mathematics", "JSS1", "National", 30),
         ("impact", "Sample School C", "Ghana", "Tamale", "English", "JSS2", "WAEC", 15),
-        ("local", "Sample Student", "Nigeria", "Okota", "Chemistry", "SS2", "WAEC", 1),
+        ("local", "Sample Student", "Nigeria", "Surulere, Lagos", "Chemistry", "SS2", "WAEC", 1),
     ]
     for r in requests:
         con.execute("INSERT INTO requests(mode,requester,country,area,title,level,syllabus,quantity,remaining,verified)"
                     " VALUES(?,?,?,?,?,?,?,?,?,1)", (*r, r[-1]))
     extra = [
-        ("local", "Sample Student", "Nigeria", "Ikeja", "Physics past questions", "SS3", "WAEC", 1, "Past questions"),
+        ("local", "Sample Student", "Nigeria", "Ikeja, Lagos", "Physics past questions", "SS3", "WAEC", 1, "Past questions"),
         ("impact", "Sample School A", "Nigeria", "Kebbi", "Mathematics past questions", "SS3", "WAEC", 25, "Past questions"),
         ("impact", "Sample School B", "Chad", "N'Djamena", "Geometry sets", "JSS1", "National", 30, "Materials"),
     ]
     for r in extra:
         con.execute("INSERT INTO requests(mode,requester,country,area,title,level,syllabus,quantity,category,remaining,verified)"
                     " VALUES(?,?,?,?,?,?,?,?,?,?,1)", (*r, r[7]))
+    for r in [("impact", "Sample School D", "Nigeria", "Makurdi, Benue", "SS2 Physics textbook", "SS2", "WAEC", 10),
+              ("impact", "Sample School E", "Nigeria", "Ikeja, Lagos", "SS2 Physics textbook", "SS2", "WAEC", 10)]:
+        con.execute("INSERT INTO requests(mode,requester,country,area,title,level,syllabus,quantity,remaining,verified)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,1)", (*r, r[-1]))
+    con.execute("INSERT INTO grants(user,credits,note) VALUES('Demo Reader',100,'Sample credits for the demo')")
     listings = [
         ("Sample Donor", "Nigeria", "Yaba", "Phy book SS2", "SS2", "WAEC", 2021, "Good", 12),
-        ("Sample Neighbour", "Nigeria", "Okota", "Chem textbook", "SS2", "WAEC", 2022, "Like New", 1),
+        ("Sample Neighbour", "Nigeria", "Surulere, Lagos", "Chem textbook", "SS2", "WAEC", 2022, "Like New", 1),
     ]
     for x in listings:
         con.execute("INSERT INTO listings(donor,country,area,title,level,syllabus,edition_year,condition,quantity,available)"
@@ -159,10 +191,22 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
 
     with db() as con:
         con.executescript(SCHEMA)
-        add_category_column(con)
+        add_new_columns(con)
         seed(con)
 
-    def need(country: str) -> dict:
+    def need(country: str, area: str = "") -> dict:
+        place = need_model.resolve(area) if country.casefold() == "nigeria" and area else None
+        if place:
+            lga, state = place
+            result = need_model.SCORES[state]
+            top = ", ".join(f"{f['label'].lower()} {f['gap']:.0f}%" for f in result["factors"][:3])
+            label = f"{lga} (uses {state} State figures)" if lga else f"{state} State"
+            return {"band": result["band"], "multiplier": result["multiplier"], "score": result["score"],
+                    "confidence": result["confidence"], "source": "model",
+                    "reason": f"{result['band']}: model score {result['score']:.0f}/100 for {label}. Main factors: {top}."}
+        if country.casefold() == "nigeria" and area:  # an unrecognised area must not earn a bonus
+            return {"band": "Insufficient data", "multiplier": 1, "score": None, "confidence": "Low",
+                    "reason": "Area not recognised. Choose 'local government, State' to apply a need bonus."}
         row = by_name.get(country.casefold())
         if row is None or pd.isna(row["priority_index"]):
             return {"band": "Insufficient data", "multiplier": 1, "score": None, "confidence": "Low",
@@ -186,37 +230,108 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
             raise HTTPException(404, f"{table[:-1].title()} {item_id} not found")
         return dict(row)
 
+    def with_rates(result: dict) -> dict:
+        # Credits per item in "Like New" condition with a close title match.
+        return {**result, "rates": {k: round(v * result["multiplier"]) for k, v in PRICE_CREDITS.items()}}
+
+    def item_cost(listing: dict) -> int:
+        return round(PRICE_CREDITS[listing["price"]] * CONDITION_FACTOR[listing["condition"]])
+
+    def wallet_of(con, user: str) -> dict:
+        def total(sql):
+            return con.execute(sql, (user,)).fetchone()[0]
+        mine = "FROM deliveries d JOIN listings l ON l.id=d.listing_id WHERE lower(l.donor)=lower(?)"
+        sold = "FROM orders o JOIN listings l ON l.id=o.listing_id WHERE lower(l.donor)=lower(?)"
+        earned = (total(f"SELECT COALESCE(SUM(d.credits),0) {mine} AND d.status='released'")
+                  + total(f"SELECT COALESCE(SUM(o.credits),0) {sold} AND o.status='completed'")
+                  + total("SELECT COALESCE(SUM(credits),0) FROM grants WHERE lower(user)=lower(?)"))
+        spent = total("SELECT COALESCE(SUM(credits),0) FROM orders WHERE lower(buyer)=lower(?) AND status!='cancelled'")
+        pending = (total(f"SELECT COALESCE(SUM(d.credits),0) {mine} AND d.status='pending'")
+                   + total(f"SELECT COALESCE(SUM(o.credits),0) {sold} AND o.status='pending'"))
+        return {"balance": earned - spent, "pending": pending}
+
     def match_score(request: dict, listing: dict):
         """Return a 0-1 score, or None if a hard rule rules the listing out."""
         if listing["available"] < 1 or listing["level"] != request["level"] or listing["category"] != request["category"]:
             return None
         if not same(listing["syllabus"], request["syllabus"]) or same(listing["donor"], request["requester"]):
             return None
-        if request["mode"] == "local" and not (same(listing["area"], request["area"])
+        if request["mode"] == "local" and not (same_area(listing["area"], request["area"])
                                                and same(listing["country"], request["country"])):
             return None
         score = similarity(request["title"], listing["title"])
         return score if score >= MIN_MATCH else None
 
-    def credits_for(mode, quantity, multiplier, score, condition, category) -> int:
-        if mode == "local":
-            return LOCAL_CREDITS * quantity
-        quality = 1.0 if score >= 0.6 else 0.8
-        return round(BASE_CREDITS[category] * quantity * multiplier * quality * CONDITION_FACTOR[condition])
+    def credits_for(mode, quantity, multiplier, score, condition, price) -> int:
+        if mode == "local":  # a swap is worth the item itself, with no need bonus
+            multiplier, quality = 1, 1.0
+        else:
+            quality = 1.0 if score >= 0.6 else 0.8
+        return round(PRICE_CREDITS[price] * quantity * multiplier * quality * CONDITION_FACTOR[condition])
 
     @router.get("/need/{country}")
-    def need_endpoint(country: str):
-        result = need(country)
-        # Credits per item in "Like New" condition with a close title match.
-        result["rates"] = {name: base * result["multiplier"] for name, base in BASE_CREDITS.items()}
-        return result
+    def need_endpoint(country: str, area: str = ""):
+        return with_rates(need(country, area))
+
+    @router.get("/nigeria/states")
+    def nigeria_states():
+        return {"states": [with_rates(s) for s in need_model.ranking()],
+                "model": {"type": "Monotonic gradient boosting", "mean_error": round(need_model.MEAN_ERROR, 1),
+                          "source": "2021 Multiple Indicator Cluster Survey (NBS and UNICEF), state level"}}
+
+    @router.get("/nigeria/places")
+    def nigeria_places():
+        return need_model.places()
+
+    @router.get("/wallet/{user}")
+    def wallet(user: str):
+        with db() as con:
+            orders = [dict(r) for r in con.execute(
+                "SELECT o.*, l.title, l.donor FROM orders o JOIN listings l ON l.id=o.listing_id "
+                "WHERE lower(o.buyer)=lower(?) ORDER BY o.id DESC", (user.strip(),))]
+            return {**wallet_of(con, user.strip()), "orders": orders}
+
+    @router.get("/shop")
+    def shop():
+        with db() as con:
+            rows = [dict(r) for r in con.execute("SELECT * FROM listings WHERE available>0 ORDER BY id DESC")]
+        return [{**r, "cost": item_cost(r)} for r in rows]
+
+    @router.post("/orders", status_code=201)
+    def order(body: NewOrder):
+        with db() as con:
+            con.execute("BEGIN IMMEDIATE")  # stops credits or an item being used twice
+            listing = get(con, "listings", body.listing_id)
+            if listing["available"] < 1:
+                raise HTTPException(409, "This item has just been taken.")
+            if same(listing["donor"], body.buyer):
+                raise HTTPException(409, "You cannot get your own item.")
+            cost = item_cost(listing)
+            if wallet_of(con, body.buyer)["balance"] < cost:
+                raise HTTPException(409, f"You need {cost} credits. Donate or swap items to earn more.")
+            cur = con.execute("INSERT INTO orders(buyer,listing_id,credits,status) VALUES(?,?,?,'pending')",
+                              (body.buyer, listing["id"], cost))
+            con.execute("UPDATE listings SET available=available-1 WHERE id=?", (listing["id"],))
+            return get(con, "orders", cur.lastrowid)
+
+    @router.post("/orders/{order_id}/confirm")
+    def confirm_order(order_id: int, body: OrderReceipt):
+        with db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            found = get(con, "orders", order_id)
+            if found["status"] != "pending":
+                raise HTTPException(409, "This order has already been closed.")
+            con.execute("UPDATE orders SET status=? WHERE id=?", ("completed" if body.received else "cancelled", order_id))
+            if not body.received:  # buyer is refunded and the item goes back on the shelf
+                con.execute("UPDATE listings SET available=available+1 WHERE id=?", (found["listing_id"],))
+            return get(con, "orders", order_id)
 
     @router.get("/requests")
     def list_requests():
         with db() as con:
             rows = [dict(r) for r in con.execute("SELECT * FROM requests WHERE remaining>0")]
         for r in rows:
-            r["need"] = need(r["country"])
+            r["need"] = with_rates(need(r["country"], r["area"]))
         return sorted(rows, key=lambda r: (r["mode"] != "impact", -(r["need"]["score"] or -1), r["id"]))
 
     @router.post("/requests", status_code=201)
@@ -252,13 +367,13 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
                 if request["mode"] == "local":
                     why.append("same area")
                 else:
-                    country = need(request["country"])
-                    why.append("no need score for this country" if country["score"] is None else
-                               f"{country['band']}-need country ({country['confidence'].lower()} data confidence)")
+                    where = need(request["country"], request["area"])
+                    why.append("no need score for this country" if where["score"] is None else
+                               f"{where['band']}-need area ({where['multiplier']}x credits)")
                 found.append({**listing, "why": "; ".join(why), "match_score": round(score, 2), "send_quantity": quantity,
                               "estimated_credits": credits_for(request["mode"], quantity,
-                                                               need(request["country"])["multiplier"],
-                                                               score, listing["condition"], request["category"])})
+                                                               need(request["country"], request["area"])["multiplier"],
+                                                               score, listing["condition"], request["price"])})
         return sorted(found, key=lambda x: (-x["match_score"], -CONDITION_ORDER.index(x["condition"])))
 
     @router.post("/listings", status_code=201)
@@ -282,8 +397,8 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
             quantity = min(request["remaining"], listing["available"])
             if score is None or quantity < 1:
                 raise HTTPException(409, "This listing no longer matches the request.")
-            multiplier = need(request["country"])["multiplier"] if request["mode"] == "impact" else 1
-            credits = credits_for(request["mode"], quantity, multiplier, score, listing["condition"], request["category"])
+            multiplier = need(request["country"], request["area"])["multiplier"] if request["mode"] == "impact" else 1
+            credits = credits_for(request["mode"], quantity, multiplier, score, listing["condition"], request["price"])
             used = con.execute(
                 "SELECT COALESCE(SUM(d.credits),0) FROM deliveries d JOIN listings l ON l.id=d.listing_id "
                 "WHERE lower(l.donor)=lower(?) AND d.status!='disputed' AND date(d.created)=date('now')",
@@ -337,7 +452,8 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         return {"fulfilment_rate": round(100 * accepted / requested, 1) if requested else None,
                 "usable_rate": round(100 * accepted / checked, 1) if checked else None,
                 "books_reused": sum(r["quantity"] for r in done),
-                "critical_books": sum(r["quantity"] for r in done if r["mode"] == "impact" and r["multiplier"] == 3),
+                "critical_books": sum(r["quantity"] for r in done if r["mode"] == "impact"
+                                      and need(r["country"], r["area"])["band"] == "Critical"),
                 "credits_released": sum(r["credits"] for r in done),
                 "credits_pending": sum(r["credits"] for r in rows if r["status"] == "pending")}
 

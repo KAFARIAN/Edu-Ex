@@ -6,6 +6,7 @@ from pathlib import Path
 os.environ["EXCHANGE_DB"] = str(Path(tempfile.mkdtemp()) / "test.db")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
+from app import need_model
 from app.exchange import similarity
 from app.main import app
 
@@ -36,7 +37,7 @@ def test_full_journey():
     client.post(f"{X}/requests/{request['id']}/verify")
     assert client.get(f"{X}/requests/{request['id']}/matches").json()[0]["id"] == listing["id"]
     delivery = client.post(f"{X}/deliveries", json=pair).json()
-    assert delivery["status"] == "pending" and delivery["credits"] == 81  # 10 x 3 books x 3 x 1.0 x 0.9
+    assert delivery["status"] == "pending" and delivery["credits"] == round(20 * 3 * need_model.SCORES["Kano"]["multiplier"] * 0.9)
     assert client.get(f"{X}/stats").json()["books_reused"] == 0
     url = f"{X}/deliveries/{delivery['id']}/confirm"
     assert client.post(url, json={"received_condition": "Good"}).json()["status"] == "released"
@@ -48,7 +49,7 @@ def test_unusable_books_void_credits_and_restore_need():
     request = client.post(f"{X}/requests", json={**ASK, "mode": "local", "area": "Yaba"}).json()
     listing = client.post(f"{X}/listings", json=BOOK).json()
     delivery = client.post(f"{X}/deliveries", json={"request_id": request["id"], "listing_id": listing["id"]}).json()
-    assert delivery["credits"] == 6  # flat local credits, no multiplier
+    assert delivery["credits"] == 54  # 20 x 3 books x 0.9, no need bonus
     closed = client.post(f"{X}/deliveries/{delivery['id']}/confirm", json={"received_condition": "Not usable"}).json()
     assert closed["status"] == "disputed" and closed["credits"] == 0
     remaining = {r["id"]: r["remaining"] for r in client.get(f"{X}/requests").json()}

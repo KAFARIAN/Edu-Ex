@@ -1,17 +1,20 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronRight, Compass, GraduationCap, HeartHandshake, Repeat } from 'lucide-react';
+import { BookOpen, ChevronRight, Compass, GraduationCap, HeartHandshake, Repeat } from 'lucide-react';
 import type { ActivityView } from './Exchange';
+import Nigeria from './Nigeria';
+import { PRICES } from './api';
 import './exchange.css';
 import './hub.css';
 
 const X = `${import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'}/api/exchange`;
 const CATEGORIES = ['Books', 'Past questions', 'Materials'] as const;
+const PRICE_BASE: Record<string, number> = { Low: 10, Medium: 20, High: 30 };
 
 export type HubTab = 'home' | 'donate' | 'local' | 'explore';
 type Country = { entity: string; priority_index: number | null };
 type Need = { band: string; multiplier: number; score: number | null; reason: string; confidence: string; rates?: Record<string, number> };
 type Req = { id: number; mode: 'impact' | 'local'; requester: string; country: string; area: string; title: string;
-  level: string; syllabus: string; category: string; remaining: number; verified: number; need: Need };
+  level: string; syllabus: string; category: string; price: string; remaining: number; verified: number; need: Need };
 type Delivery = { id: number; country: string; area: string; mode: string; category: string; quantity: number; status: string };
 type Stats = { books_reused: number; credits_released: number; fulfilment_rate: number | null; usable_rate: number | null };
 
@@ -44,13 +47,23 @@ const sum = (rows: { remaining: number }[]) => rows.reduce((s, r) => s + r.remai
 
 export function Splash() {
   const [show, setShow] = useState(true);
-  useEffect(() => { const t = setTimeout(() => setShow(false), 2000); return () => clearTimeout(t); }, []);
+  useEffect(() => { const t = setTimeout(() => setShow(false), 2600); return () => clearTimeout(t); }, []);
   if (!show) return null;
   return (
     <div className="splash" role="status">
-      <div className="brand-mark"><GraduationCap size={26} /></div>
-      <h2>Edu-Ex</h2>
+      <div className="splash-stage" aria-hidden="true">
+        <span className="ring" />
+        <span className="orbit">
+          <span className="book one"><BookOpen size={26} /></span>
+          <span className="book two"><BookOpen size={26} /></span>
+        </span>
+        <span className="core"><GraduationCap size={36} /></span>
+      </div>
+      <h2 aria-label="Edu-Ex">{'Edu-Ex'.split('').map((letter, i) => (
+        <span key={i} aria-hidden="true" style={{ animationDelay: `${0.35 + i * 0.08}s` }}>{letter}</span>
+      ))}</h2>
       <p>Donate or swap learning materials, and send help where it is needed most.</p>
+      <i className="loader" aria-hidden="true" />
     </div>
   );
 }
@@ -107,7 +120,7 @@ function NeedCard({ request, openActivity }: { request: Req; openActivity: (v: A
     try {
       const listing = await call<{ id: number }>('/listings', {
         donor, country: request.country, area: request.mode === 'local' ? request.area : String(form.get('area')),
-        title: request.title, level: request.level, syllabus: request.syllabus, category: request.category,
+        title: request.title, level: request.level, syllabus: request.syllabus, category: request.category, price: request.price,
         edition_year: Number(form.get('edition_year')), condition: form.get('condition'), quantity: Number(form.get('quantity')),
       });
       await call('/deliveries', { request_id: request.id, listing_id: listing.id });
@@ -125,12 +138,13 @@ function NeedCard({ request, openActivity }: { request: Req; openActivity: (v: A
         <span className="band">{request.category}</span>
       </div>
       <p>{request.requester} · {request.area}, {request.country}</p>
+      <p>Earn about <b>{request.mode === 'impact' ? request.need.rates?.[request.price] : PRICE_BASE[request.price]} credits</b> per item (Like New).</p>
       {!request.verified ? <p>Awaiting school verification. Verify it under My activity.</p>
         : !open ? <button className="primary" onClick={() => setOpen(true)}>Fulfil this request</button>
         : (
           <form className="ex-form" onSubmit={submit}>
             <label>Your display name<input name="donor" required minLength={2} maxLength={60} /></label>
-            {request.mode === 'impact' && <label>Your area or town<input name="area" required minLength={2} maxLength={60} /></label>}
+            {request.mode === 'impact' && <label>Your area or town<input name="area" list="ng-places" required minLength={2} maxLength={60} /></label>}
             <label>Quantity<input name="quantity" type="number" min={1} max={request.remaining} defaultValue={1} required /></label>
             <label>Edition or exam year<input name="edition_year" type="number" min={1990} max={2027} defaultValue={2024} required /></label>
             <label>Condition<select name="condition" defaultValue="Good"><option>Like New</option><option>Good</option><option>Acceptable</option></select></label>
@@ -152,19 +166,21 @@ function CountryDonation({ country, requests, openActivity }:
   return (
     <>
       <section className="panel">
-        <div className="ex-row"><h3>{country}</h3>{need && <span className={bandClass(need.band)}>{need.band} · {need.multiplier}x</span>}</div>
-        <p className="subtext">{error || (need ? `${need.reason} Data confidence: ${need.confidence}.` : 'Loading…')}</p>
+        <div className="ex-row"><h3>{country}</h3>{need && country !== 'Nigeria' && <span className={bandClass(need.band)}>{need.band} · {need.multiplier}x</span>}</div>
+        <p className="subtext">{error || (country === 'Nigeria' ? 'Nigeria is scored state by state. The credits on each request depend on its area.'
+          : need ? `${need.reason} Data confidence: ${need.confidence}.` : 'Loading…')}</p>
       </section>
       <div className="hub-grid">
         {CATEGORIES.map(c => (
           <button key={c} className={`hub-card ${c === category ? 'selected' : ''}`} onClick={() => setCategory(c)}>
             <b>{c}</b>
-            <span className="credit">{need?.rates?.[c] ?? '—'} credits each</span>
             <small>{sum(here.filter(r => r.category === c))} requested here</small>
           </button>
         ))}
       </div>
-      <p className="subtext">Credits shown are for items in Like New condition. Good earns 90% and Acceptable 75%. Credits have no cash value.</p>
+      <p className="subtext">{country === 'Nigeria' ? 'Each area has its own credit rate, shown on the request. See Nigeria AI scores for why.'
+        : need?.rates && `Credits per item: ${PRICES.map(([k, label]) => `${need.rates![k]} (${label})`).join(', ')}.`}
+        {' '}Rates are for Like New; Good earns 90% and Acceptable 75%. Credits have no cash value.</p>
       {shown.length === 0 && <p className="subtext">No open {category.toLowerCase()} requests in {country} yet.</p>}
       {[...shown].sort((a, b) => a.area.localeCompare(b.area)).map(r => <NeedCard key={r.id} request={r} openActivity={openActivity} />)}
     </>
@@ -187,6 +203,7 @@ export function Donate({ countries, openActivity }: { countries: Country[]; open
       <div className="hub">
         <button className="refresh back" onClick={() => setCountry('')}>← All countries</button>
         <CountryDonation country={country} requests={requests} openActivity={openActivity} />
+        {country === 'Nigeria' && <Nigeria />}
         <button className="text-button" onClick={() => openActivity('request')}>Are you a school? Post a request</button>
       </div>
     );
@@ -216,21 +233,21 @@ export function LocalExchange({ countries, openActivity }: { countries: Country[
   const [country, setCountry] = useState('Nigeria');
   const [area, setArea] = useState('Ikeja');
   const near = (data ?? []).filter(r => r.mode === 'local' && r.country === country
-    && r.area.toLowerCase().includes(area.trim().toLowerCase()));
+    && r.area.toLowerCase().includes(area.split(',')[0].trim().toLowerCase()));
   return (
     <div className="hub">
       <section className="panel ex-form">
         <label>Country<select value={country} onChange={e => setCountry(e.target.value)}>
           {countries.map(c => c.entity).sort().map(c => <option key={c}>{c}</option>)}
         </select></label>
-        <label>Your area<input value={area} onChange={e => setArea(e.target.value)} placeholder="e.g. Ikeja" /></label>
+        <label>Your area<input list="ng-places" value={area} onChange={e => setArea(e.target.value)} placeholder="e.g. Ikeja" /></label>
         <button type="button" className="primary" onClick={() => openActivity('request')}>I need something</button>
       </section>
       <h3>Needed {area.trim() ? `in ${area.trim()}` : `across ${country}`}</h3>
       {error && <p className="subtext">{error}</p>}
       {data && near.length === 0 && <p className="subtext">Nothing requested here yet. Try another area, or post what you need.</p>}
       {near.map(r => <NeedCard key={r.id} request={r} openActivity={openActivity} />)}
-      <p className="subtext">Local swaps earn a flat 2 credits per item.</p>
+      <p className="subtext">Local swaps earn credits by item price: 10, 20 or 30 (less for used condition). Spend them under Credits &amp; books.</p>
     </div>
   );
 }
@@ -249,7 +266,7 @@ export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'ov
     }
     return places.get(key)!;
   };
-  requests.forEach(r => { place(r.country, r.area).requested += r.remaining; });
+  requests.forEach(r => { const p = place(r.country, r.area); p.requested += r.remaining; p.score = r.need.score; });
   deliveries.filter(d => d.status === 'released').forEach(d => { place(d.country, d.area).delivered += d.quantity; });
   const rows = [...places.values()].sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.requested - a.requested);
 
@@ -258,7 +275,7 @@ export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'ov
       const text = String(v ?? '');
       return `"${(/^[=+\-@]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
     };
-    const lines = [['Country', 'Area', 'Country need score', 'Open requested items', 'Delivered items'],
+    const lines = [['Country', 'Area', 'Need score', 'Open requested items', 'Delivered items'],
       ...rows.map(r => [r.country, r.area, r.score?.toFixed(1), r.requested, r.delivered])];
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([lines.map(l => l.map(quote).join(',')).join('\n')], { type: 'text/csv' }));
@@ -278,7 +295,7 @@ export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'ov
       </div>
       <section className="panel">
         <div className="ex-row"><h3>Where to reach next</h3><button className="refresh" onClick={download}>Download CSV</button></div>
-        <p className="subtext">Current demand and deliveries, ordered by country need. This is a live view, not a forecast. Includes sample data.</p>
+        <p className="subtext">Current demand and deliveries, ordered by need score. Nigerian areas use the state model and other places use the country score, so the two are not directly comparable. This is a live view, not a forecast. Includes sample data.</p>
         <div className="table-wrap"><table>
           <thead><tr><th>COUNTRY</th><th>AREA</th><th>NEED</th><th>OPEN</th><th>SENT</th></tr></thead>
           <tbody>{rows.map(r => (

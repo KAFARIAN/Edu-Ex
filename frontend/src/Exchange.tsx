@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import './exchange.css';
 import Learning from './Learning';
+import { PRICES } from './api';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const X = `${API}/api/exchange`;
@@ -85,7 +86,8 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
       <label>Country<select name="country" defaultValue="Nigeria">
         {countries.map(c => c.entity).sort().map(c => <option key={c}>{c}</option>)}
       </select></label>
-      {field('area', 'Area or town (no home address)')}
+      {field('area', 'Area or town (no home address)', { list: 'ng-places', placeholder: 'e.g. Ikeja, Lagos' })}
+      <label>Typical new price<select name="price" defaultValue="Medium">{PRICES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       {select('category', 'Type', ['Books', 'Past questions', 'Materials'])}
       {field('title', 'Item or subject')}
       {select('level', 'Class level', LEVELS)}
@@ -98,7 +100,7 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
     <section className="exchange">
       <div className="detail-grid ex-stats">
         <div><span>Items reused</span><b>{stats?.books_reused ?? '—'}</b></div>
-        <div><span>Sent to Critical-band countries</span><b>{stats?.critical_books ?? '—'}</b></div>
+        <div><span>Sent to Critical-need areas</span><b>{stats?.critical_books ?? '—'}</b></div>
         <div><span>Credits released</span><b>{stats?.credits_released ?? '—'}</b></div>
         <div><span>Credits pending</span><b>{stats?.credits_pending ?? '—'}</b></div>
         <div><span>Fulfilment rate</span><b>{stats?.fulfilment_rate != null ? `${stats.fulfilment_rate}%` : '—'}</b></div>
@@ -112,7 +114,7 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
             </button>
           ))}
       </div>
-      <p className="subtext">Demo with sample data. Need scores are per country. Credits have no cash value.</p>
+      <p className="subtext">Demo with sample data. Nigerian areas use the state model score; other places use the country score. Credits have no cash value.</p>
       {message && <p className="ex-message" role="status">{message}</p>}
 
       {view === 'requests' && requests.map(r => (

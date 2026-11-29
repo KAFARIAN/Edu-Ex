@@ -17,7 +17,7 @@ def test_learning_tracker_and_rates():
         syllabus="WAEC", edition_year=2023, condition="Good", quantity=4)).json()
     client.post(f"/api/exchange/requests/{request['id']}/verify")
     match = client.get(f"/api/exchange/requests/{request['id']}/matches").json()[0]
-    assert "Same class level and syllabus" in match["why"] and "Critical-need country" in match["why"]
+    assert "Same class level and syllabus" in match["why"] and "Critical-need area" in match["why"]
     delivery = client.post("/api/exchange/deliveries",
                            json={"request_id": request["id"], "listing_id": listing["id"]}).json()
     url = f"/api/learning/{delivery['id']}"

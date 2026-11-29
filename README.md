@@ -75,3 +75,11 @@ The planner's costs and weights are editable placeholder assumptions, not measur
 - Sample schools and donors are fictional.
 - Data on the free server can be erased on restart.
 - A change in class scores does not prove the books caused it.
+
+## Nigeria need model (proof of concept)
+
+- Data: 2021 Multiple Indicator Cluster Survey (National Bureau of Statistics and UNICEF) completion and net attendance rates for 36 states and the FCT (`backend/app/ng_states.csv`). Borno covers 7 local governments only.
+- The 774 local government names (`ng_lgas.json`) come from github.com/temikeezy/nigeria-geojson-data. Each one uses its state's score; there is no local government education data in the model.
+- Model: monotonic gradient boosting with exact Shapley explanations. It is trained on synthetic indicator mixes labelled by a rule (the average of the six gaps) and checked against the 37 real states. It is not a validated predictor, and gender is not included.
+- Credits: price band (10, 20, 30) x need multiplier (1 + 2 x score / 100, donations only) x condition. Credits have no cash value and can be spent on listed items.
+
