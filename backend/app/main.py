@@ -10,6 +10,7 @@ from sklearn.cluster import KMeans
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import StandardScaler
 from app.exchange import create_router
+from app.learning import router as learning_router
 
 BASE = Path(__file__).resolve().parents[1]
 DATA = BASE / "data"
@@ -130,6 +131,7 @@ def build_profiles():
 
 PROFILES = build_profiles()
 app.include_router(create_router(PROFILES))
+app.include_router(learning_router)
 
 def profile_record(r):
     result = {}

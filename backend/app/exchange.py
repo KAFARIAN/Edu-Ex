@@ -225,7 +225,15 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
             score = match_score(request, listing)
             if score is not None:
                 quantity = min(request["remaining"], listing["available"])
-                found.append({**listing, "match_score": round(score, 2), "send_quantity": quantity,
+                why = ["Same class level and syllabus", f"{round(score * 100)}% title similarity",
+                       f"{listing['condition']} condition", f"covers {quantity} of {request['remaining']} books needed"]
+                if request["mode"] == "local":
+                    why.append("same area")
+                else:
+                    country = need(request["country"])
+                    why.append("no need score for this country" if country["score"] is None else
+                               f"{country['band']}-need country ({country['confidence'].lower()} data confidence)")
+                found.append({**listing, "why": "; ".join(why), "match_score": round(score, 2), "send_quantity": quantity,
                               "estimated_credits": credits_for(request["mode"], quantity,
                                                                need(request["country"])["multiplier"],
                                                                score, listing["condition"])})
@@ -300,7 +308,13 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
     def stats():
         rows = list_deliveries()
         done = [r for r in rows if r["status"] == "released"]
-        return {"books_reused": sum(r["quantity"] for r in done),
+        with db() as con:
+            requested = con.execute("SELECT COALESCE(SUM(quantity),0) FROM requests").fetchone()[0]
+        accepted = sum(r["quantity"] for r in done)
+        checked = accepted + sum(r["quantity"] for r in rows if r["status"] == "disputed")
+        return {"fulfilment_rate": round(100 * accepted / requested, 1) if requested else None,
+                "usable_rate": round(100 * accepted / checked, 1) if checked else None,
+                "books_reused": sum(r["quantity"] for r in done),
                 "critical_books": sum(r["quantity"] for r in done if r["mode"] == "impact" and r["multiplier"] == 3),
                 "credits_released": sum(r["credits"] for r in done),
                 "credits_pending": sum(r["credits"] for r in rows if r["status"] == "pending")}
