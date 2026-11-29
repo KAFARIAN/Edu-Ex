@@ -6,3 +6,13 @@
 .planner-inputs input{background:#101f33;border:1px solid #2b4057;border-radius:8px;color:#edf4ff;padding:9px 11px;width:100%}
 .planner-results{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
 .main{min-width:0}
+/* Sidebar stays in place while the page scrolls */
+.sidebar{position:sticky;top:0;align-self:flex-start;height:100vh;height:100dvh;overflow-y:auto}
+
+/* Scrollbars */
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:#071222}
+::-webkit-scrollbar-thumb{background:#24425a;border:2px solid #071222;border-radius:10px}
+::-webkit-scrollbar-thumb:hover{background:#52d2bd}
+.sidebar::-webkit-scrollbar{width:6px}
+@supports not selector(::-webkit-scrollbar){html,.sidebar,.table-wrap{scrollbar-color:#24425a #071222;scrollbar-width:thin}}
