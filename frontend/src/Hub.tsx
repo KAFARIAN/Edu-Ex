@@ -252,7 +252,7 @@ export function LocalExchange({ countries, openActivity }: { countries: Country[
   );
 }
 
-export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'overview' | 'countries') => void }) {
+export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'countries') => void }) {
   const requests = useData<Req[]>('/requests').data ?? [];
   const deliveries = useData<Delivery[]>('/deliveries').data ?? [];
   const { data: stats, error } = useData<Stats>('/stats');
@@ -311,7 +311,6 @@ export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'ov
           </div>
         ))}
         <button className="text-button" onClick={() => go('countries')}>Explore all country data</button>
-        <button className="text-button" onClick={() => go('overview')}>Open data overview</button>
       </section>
     </div>
   );
