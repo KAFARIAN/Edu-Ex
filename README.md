@@ -1,0 +1,77 @@
+# EduExchange
+
+Used learning materials, sent where they are needed most.
+Team Vident · 10Alytics Global Hackathon 2026 · Education track · SDG 12
+
+**Team:** Waniko Sebastine, [add every other member]
+**Live app:** [add link]
+
+## Problem
+Learning need is uneven, and usable materials can sit unused while other learners go without. EduExchange is a request-first exchange that prioritises school donations using education data, and records what happens after delivery.
+
+## Features
+- Requests and listings, with Impact (school donation) and Local (same-area swap) modes
+- Country need score, band and data-confidence flag
+- Explainable matching: level and syllabus rules plus character n-gram TF-IDF title similarity
+- Pending credits, released when the recipient confirms condition; rejected deliveries are voided
+- Learning tracker: class average before and after (no children's names)
+- Books reused, fulfilment rate and usable delivery rate
+- Country dashboard and a reusable-materials scenario planner
+
+## Data
+The four datasets supplied for the hackathon are in `backend/data/`: basic education share, learning-adjusted years of schooling, gender education gap and out-of-school children.
+
+## Method
+1. Keep country records only (three-letter codes); remove regional and world totals.
+2. Take the latest value per country. Gender figures before 2010 are not used.
+3. Percentile-rank no formal education, learning-adjusted years and the gender enrolment gap; average them equally. At least two measures are required.
+4. Bands: Critical 66.7 and above (3x), Moderate 33.3 to below 66.7 (2x), Low below 33.3 (1x). No score: 1x.
+5. Confidence is Low if a measure is missing or enrolment data is older than 2015.
+
+Out-of-school counts are shown for context but not scored: they are raw numbers and Nigeria is absent.
+
+## Run locally
+Needs Python 3.12 or 3.13 and Node 18 or newer. Commands are for Windows; on macOS or Linux use `.venv/bin/python`.
+
+```
+cd backend
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m uvicorn app.main:app --reload
+```
+In a second terminal:
+```
+cd frontend
+npm install
+npm run dev
+```
+Open http://localhost:5173
+
+## Tests
+```
+cd backend
+.venv\Scripts\python -m pip install pytest httpx
+.venv\Scripts\python -m pytest
+```
+
+## Deployment
+**Backend (Render web service)**
+- Root directory: `backend`
+- Build: `pip install -r requirements.txt`
+- Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Environment: `PYTHON_VERSION=3.13.5`, `ALLOWED_ORIGINS=<frontend address, no trailing slash>`
+
+**Frontend (Vercel)**
+- Root directory: `frontend`, preset Vite
+- Environment: `VITE_API_URL=<backend address, no trailing slash>`
+
+## Impact estimate
+The planner's costs and weights are editable placeholder assumptions, not measured data.
+
+## Limitations
+- Need is scored per country, not per school.
+- No accounts; school verification is a demo button.
+- No shipping, payments or credit redemption.
+- Sample schools and donors are fictional.
+- Data on the free server can be erased on restart.
+- A change in class scores does not prove the books caused it.
