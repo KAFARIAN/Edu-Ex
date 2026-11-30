@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import './exchange.css';
 import Learning from './Learning';
 import { PRICES } from './api';
+import MyItems from './Mine';
+import ReportButton from './ReportButton';
 import { defaultSyllabus, levelName, levelOptions } from './education';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
@@ -32,7 +34,8 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 const bandClass = (band: string) =>
   `band ${band === 'Critical' ? 'high' : band === 'Moderate' ? 'moderate' : band === 'Low' ? 'lower' : 'insufficient-data'}`;
 
-export type ActivityView = 'requests' | 'request' | 'list' | 'deliveries';
+export type ActivityView = 'requests' | 'request' | 'list' | 'deliveries' | 'mine';
+const NO_FILTERS = { text: '', country: '', level: '', category: '', mode: '' };
 
 export default function Exchange({ countries, initialView = 'requests' }: { countries: { entity: string }[]; initialView?: ActivityView }) {
   const [view, setView] = useState<ActivityView>(initialView);
@@ -43,6 +46,10 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
   const [matches, setMatches] = useState<Match[]>([]);
   const [message, setMessage] = useState('');
   const [formCountry, setFormCountry] = useState('Nigeria');
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [locked, setLocked] = useState(false);
+  const [code, setCode] = useState('');
+  useEffect(() => { call<{ locked: boolean }>('/admin').then(a => setLocked(a.locked)).catch(() => {}); }, []);
 
   const load = async () => {
     const [r, d, s] = await Promise.all([call<Req[]>('/requests'), call<Delivery[]>('/deliveries'), call<Stats>('/stats')]);
@@ -50,9 +57,29 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
   };
   const run = async (action: () => Promise<void>) => {
     setMessage('');
-    try { await action(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Something went wrong.'); }
+    try { await action(); } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Something went wrong.');
+      window.scrollTo({ top: 0, behavior: 'smooth' }); // the message is at the top
+    }
   };
   useEffect(() => { run(load); }, []);
+
+  const visible = requests.filter(r => {
+    const text = filters.text.trim().toLowerCase();
+    return (!text || `${r.title} ${r.requester} ${r.area}`.toLowerCase().includes(text))
+      && (!filters.country || r.country === filters.country)
+      && (!filters.level || r.level === filters.level)
+      && (!filters.category || (r as Req & { category: string }).category === filters.category)
+      && (!filters.mode || r.mode === filters.mode);
+  });
+  const filter = (key: keyof typeof NO_FILTERS, label: string, options: (readonly [string, string])[]) => (
+    <label>{label}
+      <select value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })}>
+        <option value="">All</option>
+        {options.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+      </select>
+    </label>
+  );
 
   const findMatches = (id: number) => run(async () => {
     setMatches(await call<Match[]>(`/requests/${id}/matches`)); setOpen(id);
@@ -110,7 +137,7 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
         <div><span>Usable delivery rate</span><b>{stats?.usable_rate != null ? `${stats.usable_rate}%` : '—'}</b></div>
       </div>
       <div className="ex-tabs">
-        {([['requests', 'Requests'], ['request', 'Post a request'], ['list', 'List an item'], ['deliveries', 'Deliveries']] as const)
+        {([['requests', 'Requests'], ['request', 'Post a request'], ['list', 'List an item'], ['deliveries', 'Deliveries'], ['mine', 'My items']] as const)
           .map(([key, label]) => (
             <button key={key} className={view === key ? 'primary' : 'refresh'} onClick={() => { setView(key); setMessage(''); }}>
               {label}
@@ -120,7 +147,30 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
       <p className="subtext">Demo with sample data. One credit rule for every country, based on the recipient's need. Credits have no cash value.</p>
       {message && <p className="ex-message" role="status">{message}</p>}
 
-      {view === 'requests' && requests.map(r => (
+      {view === 'requests' && (
+        <>
+          <div className="panel ex-form">
+            <label>Search subject, school or area
+              <input value={filters.text} onChange={e => setFilters({ ...filters, text: e.target.value })} placeholder="e.g. physics" />
+            </label>
+            {filter('country', 'Filter by country', [...new Set(requests.map(r => r.country))].sort().map(c => [c, c] as const))}
+            {filter('level', 'Filter by class', [...levelOptions(filters.country)])}
+            {filter('category', 'Filter by type', ['Books', 'Past questions', 'Materials'].map(c => [c, c] as const))}
+            {filter('mode', 'Filter by mode', [['impact', 'School donation'], ['local', 'Local swap']])}
+            <button type="button" className="refresh" onClick={() => setFilters(NO_FILTERS)}>Clear filters</button>
+          </div>
+          <p className="subtext" role="status">Showing {visible.length} of {requests.length} requests.</p>
+          {locked && requests.some(r => !r.verified) && (
+            <div className="panel ex-form">
+              <label>Admin code (needed to verify schools)
+                <input type="password" autoComplete="off" value={code} onChange={e => setCode(e.target.value)} />
+              </label>
+            </div>
+          )}
+        </>
+      )}
+
+      {view === 'requests' && visible.map(r => (
         <div className="panel ex-card" key={r.id}>
           <div className="ex-row">
             <b>{r.remaining} × {r.title} ({levelName(r.country, r.level)}, {r.syllabus})</b>
@@ -132,8 +182,8 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
           {r.mode === 'impact' && <p>{r.need.reason} Data confidence: {r.need.confidence}.</p>}
           {r.verified
             ? <button className="refresh" onClick={() => findMatches(r.id)}>Find matches</button>
-            : <button className="refresh" onClick={() => run(async () => { await call(`/requests/${r.id}/verify`, {}); await load(); })}>
-                Awaiting verification — verify (demo admin)
+            : <button className="refresh" onClick={() => run(async () => { await call(`/requests/${r.id}/verify`, { code }); await load(); })}>
+                {locked ? 'Awaiting verification — verify (admin)' : 'Awaiting verification — verify (demo admin)'}
               </button>}
           {open === r.id && (matches.length === 0
             ? <p>No matching books yet. Level and syllabus must match; local requests also need the same area.</p>
@@ -172,6 +222,9 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
         </form>
       )}
 
+      {view === 'mine' && <MyItems />}
+
+      {view === 'deliveries' && <ReportButton />}
       {view === 'deliveries' && (deliveries.length === 0
         ? <p className="subtext">No deliveries yet.</p>
         : deliveries.map(d => (

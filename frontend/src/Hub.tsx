@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { BookOpen, ChevronRight, Compass, GraduationCap, HeartHandshake, Repeat } from 'lucide-react';
 import type { ActivityView } from './Exchange';
 import Nigeria from './Nigeria';
+import ReportButton from './ReportButton';
 import { PRICES } from './api';
 import { levelName } from './education';
 import './exchange.css';
@@ -140,7 +141,7 @@ function NeedCard({ request, openActivity }: { request: Req; openActivity: (v: A
       </div>
       <p>{request.requester} · {request.area}, {request.country}</p>
       <p>Earn about <b>{request.mode === 'impact' ? request.need.rates?.[request.price] : PRICE_BASE[request.price]} credits</b> per item (Like New).</p>
-      {!request.verified ? <p>Awaiting school verification. Verify it under My activity.</p>
+      {!request.verified ? <p>Awaiting school verification by an admin under My activity.</p>
         : !open ? <button className="primary" onClick={() => setOpen(true)}>Fulfil this request</button>
         : (
           <form className="ex-form" onSubmit={submit}>
@@ -295,6 +296,7 @@ export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'co
         <div><span>Fulfilment rate</span><b>{stats?.fulfilment_rate != null ? `${stats.fulfilment_rate}%` : '—'}</b></div>
         <div><span>Usable delivery rate</span><b>{stats?.usable_rate != null ? `${stats.usable_rate}%` : '—'}</b></div>
       </div>
+      <ReportButton />
       <section className="panel">
         <div className="ex-row"><h3>Where to reach next</h3><button className="refresh" onClick={download}>Download CSV</button></div>
         <p className="subtext">Current demand and deliveries, ordered by need score. Nigerian areas average the country score and a state model score, so compare them with other countries with care. This is a live view, not a forecast. Includes sample data.</p>

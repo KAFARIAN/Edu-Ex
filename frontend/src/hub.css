@@ -53,3 +53,5 @@
 @keyframes load{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes splash-out{to{opacity:0;visibility:hidden}}
 @media(prefers-reduced-motion:reduce){.splash,.splash *{animation:none!important}}
+.method p,.method li{font-size:13px;line-height:1.6;color:#b5c4d6}
+.method b{color:#edf4ff}

@@ -5,6 +5,7 @@ is the rule-based country score; for a recognised Nigerian area it is the averag
 the country score and the state score from the model in need_model.py. Titles are matched with character n-gram TF-IDF
 similarity. Matching rules and the credit formula are fixed, not learned.
 """
+import hmac
 import os
 import re
 import sqlite3
@@ -95,6 +96,10 @@ class NewOrder(Base):
 
 class OrderReceipt(Base):
     received: bool
+
+
+class Verification(Base):
+    code: str = Field(default="", max_length=100)
 
 
 class Receipt(Base):
@@ -377,13 +382,32 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
                               tuple(data.values()))
             return get(con, "requests", cur.lastrowid)
 
+    @router.get("/admin")
+    def admin_status():
+        return {"locked": bool(os.getenv("ADMIN_CODE"))}
+
     @router.post("/requests/{request_id}/verify")
-    def verify(request_id: int):
-        """Demo stand-in for a hub or NGO confirming that a school exists."""
+    def verify(request_id: int, body: Verification | None = None):
+        """A hub or NGO confirms that a school exists.
+
+        With ADMIN_CODE set on the server, only someone with the code can do this. It is a
+        basic lock, not user security; without it, verification is open for demos.
+        """
+        code = os.getenv("ADMIN_CODE", "").strip()
+        if code and not hmac.compare_digest((body.code if body else "").encode(), code.encode()):
+            raise HTTPException(403, "Wrong or missing admin code.")
         with db() as con:
             get(con, "requests", request_id)
             con.execute("UPDATE requests SET verified=1 WHERE id=?", (request_id,))
             return get(con, "requests", request_id)
+
+    @router.get("/mine")
+    def mine(name: str):
+        with db() as con:
+            def rows(table, column):
+                return [dict(r) for r in con.execute(
+                    f"SELECT * FROM {table} WHERE lower({column})=lower(?) ORDER BY id DESC", (name.strip(),))]
+            return {"requests": rows("requests", "requester"), "listings": rows("listings", "donor")}
 
     @router.get("/requests/{request_id}/matches")
     def matches(request_id: int):
@@ -448,7 +472,7 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
     def list_deliveries():
         with db() as con:
             return [dict(r) for r in con.execute(
-                "SELECT d.*, r.requester, r.mode, r.country, r.area, r.category, l.donor, l.title, l.condition FROM deliveries d "
+                "SELECT d.*, r.requester, r.mode, r.country, r.area, r.category, r.level, l.donor, l.title, l.condition FROM deliveries d "
                 "JOIN requests r ON r.id=d.request_id JOIN listings l ON l.id=d.listing_id ORDER BY d.id DESC")]
 
     @router.post("/deliveries/{delivery_id}/confirm")

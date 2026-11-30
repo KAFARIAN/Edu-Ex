@@ -79,3 +79,23 @@ def test_class_codes_and_donating_across_borders():
     national = client.post(f"{X}/requests", json={**ask, "syllabus": "National"}).json()
     other = client.post(f"{X}/listings", json={**book, "syllabus": "National"}).json()
     assert other["id"] not in [m["id"] for m in client.get(f"{X}/requests/{national['id']}/matches").json()]
+
+
+def test_admin_code_protects_verification(monkeypatch):
+    request = client.post(f"{X}/requests", json=dict(mode="impact", requester="Locked School", country="Chad",
+                          area="Town", title="Maths", level="G7", syllabus="WAEC", quantity=2)).json()
+    url = f"{X}/requests/{request['id']}/verify"
+    monkeypatch.setenv("ADMIN_CODE", "test-code-123")
+    assert client.get(f"{X}/admin").json() == {"locked": True}
+    assert client.post(url).status_code == 403
+    assert client.post(url, json={"code": "wrong"}).status_code == 403
+    assert client.post(url, json={"code": "test-code-123"}).json()["verified"] == 1
+    monkeypatch.delenv("ADMIN_CODE")
+    assert client.get(f"{X}/admin").json() == {"locked": False}
+
+
+def test_my_items():
+    client.post(f"{X}/listings", json=dict(donor="Only Me", country="Chad", area="Town", title="Maths",
+                level="G7", syllabus="WAEC", edition_year=2022, condition="Good", quantity=1))
+    mine = client.get(f"{X}/mine", params={"name": "only me"}).json()
+    assert mine["requests"] == [] and [l["title"] for l in mine["listings"]] == ["Maths"]

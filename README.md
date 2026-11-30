@@ -81,3 +81,6 @@ cd backend
 - Class levels are stored as shared codes (G0 to G12 and university) and shown with local names (`frontend/src/education.ts`).
 - Class levels are stored as shared codes (G0 to G12 and university) and shown with local names (`frontend/src/education.ts`).
 
+## Admin code
+
+Set the `ADMIN_CODE` environment variable on the backend (Render: Environment) to require that code before a school can be verified. Without it, verification is open for demos. This is a basic lock, not user security.
