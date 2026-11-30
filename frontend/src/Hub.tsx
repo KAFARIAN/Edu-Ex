@@ -3,6 +3,7 @@ import { BookOpen, ChevronRight, Compass, GraduationCap, HeartHandshake, Repeat 
 import type { ActivityView } from './Exchange';
 import Nigeria from './Nigeria';
 import { PRICES } from './api';
+import { levelName } from './education';
 import './exchange.css';
 import './hub.css';
 
@@ -119,7 +120,7 @@ function NeedCard({ request, openActivity }: { request: Req; openActivity: (v: A
     setBusy(true); setMessage('');
     try {
       const listing = await call<{ id: number }>('/listings', {
-        donor, country: request.country, area: request.mode === 'local' ? request.area : String(form.get('area')),
+        donor, country: request.mode === 'local' ? request.country : String(form.get('country')), area: request.mode === 'local' ? request.area : String(form.get('area')),
         title: request.title, level: request.level, syllabus: request.syllabus, category: request.category, price: request.price,
         edition_year: Number(form.get('edition_year')), condition: form.get('condition'), quantity: Number(form.get('quantity')),
       });
@@ -134,7 +135,7 @@ function NeedCard({ request, openActivity }: { request: Req; openActivity: (v: A
   return (
     <div className="panel ex-card">
       <div className="ex-row">
-        <b>{request.remaining} × {request.title} ({request.level}, {request.syllabus})</b>
+        <b>{request.remaining} × {request.title} ({levelName(request.country, request.level)}, {request.syllabus})</b>
         <span className="band">{request.category}</span>
       </div>
       <p>{request.requester} · {request.area}, {request.country}</p>
@@ -144,7 +145,8 @@ function NeedCard({ request, openActivity }: { request: Req; openActivity: (v: A
         : (
           <form className="ex-form" onSubmit={submit}>
             <label>Your display name<input name="donor" required minLength={2} maxLength={60} /></label>
-            {request.mode === 'impact' && <label>Your area or town<input name="area" list="ng-places" required minLength={2} maxLength={60} /></label>}
+            {request.mode === 'impact' && <label>Your country (donate from anywhere)<input name="country" list="all-countries" defaultValue={request.country} required minLength={2} maxLength={60} /></label>}
+            {request.mode === 'impact' && <label>Your area or town<input name="area" required minLength={2} maxLength={60} /></label>}
             <label>Quantity<input name="quantity" type="number" min={1} max={request.remaining} defaultValue={1} required /></label>
             <label>Edition or exam year<input name="edition_year" type="number" min={1990} max={2027} defaultValue={2024} required /></label>
             <label>Condition<select name="condition" defaultValue="Good"><option>Like New</option><option>Good</option><option>Acceptable</option></select></label>
@@ -167,7 +169,7 @@ function CountryDonation({ country, requests, openActivity }:
     <>
       <section className="panel">
         <div className="ex-row"><h3>{country}</h3>{need && country !== 'Nigeria' && <span className={bandClass(need.band)}>{need.band} · {need.multiplier}x</span>}</div>
-        <p className="subtext">{error || (country === 'Nigeria' ? 'Nigeria is scored state by state. The credits on each request depend on its area.'
+        <p className="subtext">{error || (country === 'Nigeria' ? 'Nigeria also has state scores. Credits on each request average the country and state scores.'
           : need ? `${need.reason} Data confidence: ${need.confidence}.` : 'Loading…')}</p>
       </section>
       <div className="hub-grid">
@@ -210,7 +212,7 @@ export function Donate({ countries, openActivity }: { countries: Country[]; open
   }
   return (
     <div className="hub">
-      <p className="subtext">Choose where to donate. Countries are in priority order. Areas inside a country share its score.</p>
+      <p className="subtext">Choose where to donate, from anywhere in the world. Countries are in priority order, and credits follow the recipient's need.</p>
       <div className="searchbox"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search all countries…" /></div>
       {error && <p className="subtext">{error}</p>}
       {listed.map(c => {
@@ -240,7 +242,7 @@ export function LocalExchange({ countries, openActivity }: { countries: Country[
         <label>Country<select value={country} onChange={e => setCountry(e.target.value)}>
           {countries.map(c => c.entity).sort().map(c => <option key={c}>{c}</option>)}
         </select></label>
-        <label>Your area<input list="ng-places" value={area} onChange={e => setArea(e.target.value)} placeholder="e.g. Ikeja" /></label>
+        <label>Your area<input list={country === 'Nigeria' ? 'ng-places' : undefined} value={area} onChange={e => setArea(e.target.value)} placeholder="e.g. Ikeja" /></label>
         <button type="button" className="primary" onClick={() => openActivity('request')}>I need something</button>
       </section>
       <h3>Needed {area.trim() ? `in ${area.trim()}` : `across ${country}`}</h3>
@@ -295,7 +297,7 @@ export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'co
       </div>
       <section className="panel">
         <div className="ex-row"><h3>Where to reach next</h3><button className="refresh" onClick={download}>Download CSV</button></div>
-        <p className="subtext">Current demand and deliveries, ordered by need score. Nigerian areas use the state model and other places use the country score, so the two are not directly comparable. This is a live view, not a forecast. Includes sample data.</p>
+        <p className="subtext">Current demand and deliveries, ordered by need score. Nigerian areas average the country score and a state model score, so compare them with other countries with care. This is a live view, not a forecast. Includes sample data.</p>
         <div className="table-wrap"><table>
           <thead><tr><th>COUNTRY</th><th>AREA</th><th>NEED</th><th>OPEN</th><th>SENT</th></tr></thead>
           <tbody>{rows.map(r => (

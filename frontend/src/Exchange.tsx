@@ -2,10 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react';
 import './exchange.css';
 import Learning from './Learning';
 import { PRICES } from './api';
+import { defaultSyllabus, levelName, levelOptions } from './education';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const X = `${API}/api/exchange`;
-const LEVELS = ['Primary 1-3', 'Primary 4-6', 'JSS1', 'JSS2', 'JSS3', 'SS1', 'SS2', 'SS3', 'University'];
 const CONDITIONS = ['Like New', 'Good', 'Acceptable'];
 
 type Need = { band: string; multiplier: number; reason: string; confidence: string };
@@ -42,6 +42,7 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
   const [open, setOpen] = useState<number | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
   const [message, setMessage] = useState('');
+  const [formCountry, setFormCountry] = useState('Nigeria');
 
   const load = async () => {
     const [r, d, s] = await Promise.all([call<Req[]>('/requests'), call<Delivery[]>('/deliveries'), call<Stats>('/stats')]);
@@ -83,15 +84,17 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
   );
   const shared = (
     <>
-      <label>Country<select name="country" defaultValue="Nigeria">
+      <label>Country<select name="country" value={formCountry} onChange={e => setFormCountry(e.target.value)}>
         {countries.map(c => c.entity).sort().map(c => <option key={c}>{c}</option>)}
       </select></label>
-      {field('area', 'Area or town (no home address)', { list: 'ng-places', placeholder: 'e.g. Ikeja, Lagos' })}
-      <label>Typical new price<select name="price" defaultValue="Medium">{PRICES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+      {field('area', 'Area or town (no home address)', { list: formCountry === 'Nigeria' ? 'ng-places' : undefined, placeholder: formCountry === 'Nigeria' ? 'e.g. Ikeja, Lagos' : 'Town or district' })}
+      <label>Price band when new<select name="price" defaultValue="Medium">{PRICES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       {select('category', 'Type', ['Books', 'Past questions', 'Materials'])}
       {field('title', 'Item or subject')}
-      {select('level', 'Class level', LEVELS)}
-      {field('syllabus', 'Syllabus', { defaultValue: 'WAEC' })}
+      <label>Class level<select name="level" defaultValue="G7">
+        {levelOptions(formCountry).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+      </select></label>
+      {field('syllabus', 'Syllabus', { key: formCountry, defaultValue: defaultSyllabus(formCountry) })}
       {field('quantity', 'Quantity', { type: 'number', min: 1, max: 500, defaultValue: 1, minLength: undefined })}
     </>
   );
@@ -114,16 +117,16 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
             </button>
           ))}
       </div>
-      <p className="subtext">Demo with sample data. Nigerian areas use the state model score; other places use the country score. Credits have no cash value.</p>
+      <p className="subtext">Demo with sample data. One credit rule for every country, based on the recipient's need. Credits have no cash value.</p>
       {message && <p className="ex-message" role="status">{message}</p>}
 
       {view === 'requests' && requests.map(r => (
         <div className="panel ex-card" key={r.id}>
           <div className="ex-row">
-            <b>{r.remaining} × {r.title} ({r.level}, {r.syllabus})</b>
+            <b>{r.remaining} × {r.title} ({levelName(r.country, r.level)}, {r.syllabus})</b>
             {r.mode === 'impact'
               ? <span className={bandClass(r.need.band)}>{r.need.band} · {r.need.multiplier}x credits</span>
-              : <span className="band">Local swap · flat credits</span>}
+              : <span className="band">Local swap · no need bonus</span>}
           </div>
           <p>{r.requester} · {r.area}, {r.country}</p>
           {r.mode === 'impact' && <p>{r.need.reason} Data confidence: {r.need.confidence}.</p>}

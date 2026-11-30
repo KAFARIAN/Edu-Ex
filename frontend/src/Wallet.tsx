@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { call } from './api';
+import { levelName } from './education';
 import './exchange.css';
 import './hub.css';
 
@@ -55,7 +56,7 @@ export default function Wallet() {
       {items.length === 0 && <p className="subtext">Nothing is listed right now.</p>}
       {items.map(i => (
         <div className="panel ex-card" key={i.id}>
-          <div className="ex-row"><b>{i.title} ({i.level})</b><span className="credit">{i.cost} credits</span></div>
+          <div className="ex-row"><b>{i.title} ({levelName(i.country, i.level)})</b><span className="credit">{i.cost} credits</span></div>
           <p>{i.condition} · {i.available} available · {i.donor}, {i.area}, {i.country}</p>
           <button className="primary" disabled={busy || user.length < 2}
             onClick={() => act('/orders', { buyer: user, listing_id: i.id }, 'Reserved. Confirm once you have received it.')}>

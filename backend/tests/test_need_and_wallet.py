@@ -58,3 +58,24 @@ def test_area_spellings_match_for_local_swaps():
                        title="History", level="SS1", syllabus="WAEC", edition_year=2022, condition="Good",
                        quantity=1)).json()
     assert item["id"] in [m["id"] for m in client.get(f"{X}/requests/{request['id']}/matches").json()]
+
+
+def test_same_credit_rule_in_every_country():
+    for place in ("Chad", "Ghana", "United Kingdom", "Nigeria?area=Lagos"):
+        result = client.get(f"{X}/need/{place}").json()
+        assert result["score"] is not None
+        assert abs(result["multiplier"] - (1 + 2 * result["score"] / 100)) < 0.01
+
+
+def test_class_codes_and_donating_across_borders():
+    ask = dict(mode="impact", requester="Chad School", country="Chad", area="Town", title="Physics",
+               level="G11", syllabus="WAEC", quantity=2)
+    request = client.post(f"{X}/requests", json=ask).json()
+    book = dict(donor="UK Donor", country="United Kingdom", area="Leeds", title="Physics textbook",
+                level="SS2", syllabus="WAEC", edition_year=2023, condition="Good", quantity=2)
+    item = client.post(f"{X}/listings", json=book).json()
+    assert item["level"] == "G11"  # old class name is still accepted
+    assert item["id"] in [m["id"] for m in client.get(f"{X}/requests/{request['id']}/matches").json()]
+    national = client.post(f"{X}/requests", json={**ask, "syllabus": "National"}).json()
+    other = client.post(f"{X}/listings", json={**book, "syllabus": "National"}).json()
+    assert other["id"] not in [m["id"] for m in client.get(f"{X}/requests/{national['id']}/matches").json()]

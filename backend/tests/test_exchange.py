@@ -6,7 +6,6 @@ from pathlib import Path
 os.environ["EXCHANGE_DB"] = str(Path(tempfile.mkdtemp()) / "test.db")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
-from app import need_model
 from app.exchange import similarity
 from app.main import app
 
@@ -25,7 +24,8 @@ def test_messy_titles_match():
 
 
 def test_need_bands():
-    assert client.get(f"{X}/need/Chad").json()["multiplier"] == 3
+    chad = client.get(f"{X}/need/Chad").json()
+    assert chad["band"] == "Critical" and chad["multiplier"] == round(1 + 2 * chad["score"] / 100, 2)
     assert client.get(f"{X}/need/Atlantis").json()["multiplier"] == 1
 
 
@@ -37,7 +37,7 @@ def test_full_journey():
     client.post(f"{X}/requests/{request['id']}/verify")
     assert client.get(f"{X}/requests/{request['id']}/matches").json()[0]["id"] == listing["id"]
     delivery = client.post(f"{X}/deliveries", json=pair).json()
-    assert delivery["status"] == "pending" and delivery["credits"] == round(20 * 3 * need_model.SCORES["Kano"]["multiplier"] * 0.9)
+    assert delivery["status"] == "pending" and delivery["credits"] == round(20 * 3 * client.get(f"{X}/need/Nigeria?area=Kano").json()["multiplier"] * 0.9)
     assert client.get(f"{X}/stats").json()["books_reused"] == 0
     url = f"{X}/deliveries/{delivery['id']}/confirm"
     assert client.post(url, json={"received_condition": "Good"}).json()["status"] == "released"

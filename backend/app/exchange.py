@@ -1,7 +1,8 @@
 """Edu-Ex: request-first exchange of used learning materials.
 
-Nigerian areas are scored by the model in need_model.py; other countries use the
-rule-based country score. Titles are matched with character n-gram TF-IDF
+One credit rule for every country: multiplier = 1 + 2 x need score / 100. The score
+is the rule-based country score; for a recognised Nigerian area it is the average of
+the country score and the state score from the model in need_model.py. Titles are matched with character n-gram TF-IDF
 similarity. Matching rules and the credit formula are fixed, not learned.
 """
 import os
@@ -13,7 +14,7 @@ from typing import Literal
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -21,7 +22,7 @@ from app import need_model
 
 DB_PATH = Path(os.getenv("EXCHANGE_DB", Path(__file__).resolve().parents[1] / "exchange.db"))
 
-# Credits per item by typical new price: Low under N2,000, Medium N2,000-5,000, High above N5,000.
+# Credits per item by price band (low cost, standard, premium). No currency conversion is needed.
 PRICE_CREDITS = {"Low": 10, "Medium": 20, "High": 30}
 DAILY_CAP = 1000       # per donor per day
 MIN_MATCH = 0.25
@@ -39,11 +40,20 @@ Mode = Literal["impact", "local"]
 Category = Literal["Books", "Past questions", "Materials"]
 Price = Literal["Low", "Medium", "High"]
 Condition = Literal["Like New", "Good", "Acceptable"]
-Level = Literal["Primary 1-3", "Primary 4-6", "JSS1", "JSS2", "JSS3", "SS1", "SS2", "SS3", "University"]
+# Shared class codes; each country shows its own names (frontend/src/education.ts).
+Level = Literal["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "U"]
+# Names used by earlier versions of the app.
+OLD_LEVELS = {"Primary 1-3": "G1", "Primary 4-6": "G4", "JSS1": "G7", "JSS2": "G8", "JSS3": "G9",
+              "SS1": "G10", "SS2": "G11", "SS3": "G12", "University": "U"}
 
 
 class Base(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
+
+    @field_validator("level", mode="before", check_fields=False)
+    @classmethod
+    def shared_level(cls, value):
+        return OLD_LEVELS.get(value, value)
 
 
 class NewRequest(Base):
@@ -185,6 +195,13 @@ def seed(con):
                     " VALUES(?,?,?,?,?,?,?,?,?,?)", (*x, x[-1]))
 
 
+def upgrade_levels(con):
+    """Rewrites old class names, including the sample rows, as shared codes."""
+    for table in ("requests", "listings"):
+        for old, code in OLD_LEVELS.items():
+            con.execute(f"UPDATE {table} SET level=? WHERE level=?", (code, old))
+
+
 def create_router(profiles: pd.DataFrame) -> APIRouter:
     router = APIRouter(prefix="/api/exchange", tags=["exchange"])
     by_name = {str(r["entity"]).casefold(): r for r in profiles.to_dict("records")}
@@ -193,26 +210,36 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         con.executescript(SCHEMA)
         add_new_columns(con)
         seed(con)
+        upgrade_levels(con)
+
+    def multiplier_for(score: float) -> float:
+        return round(1 + 2 * score / 100, 2)
+
+    def band_for(score: float) -> str:
+        return "Critical" if score >= 66.7 else "Moderate" if score >= 33.3 else "Low"
+
+    def blended(country_score: float, state: dict) -> dict:
+        score = (country_score + state["score"]) / 2
+        return {"score": round(score, 1), "band": band_for(score), "multiplier": multiplier_for(score)}
 
     def need(country: str, area: str = "") -> dict:
-        place = need_model.resolve(area) if country.casefold() == "nigeria" and area else None
-        if place:
-            lga, state = place
-            result = need_model.SCORES[state]
-            top = ", ".join(f"{f['label'].lower()} {f['gap']:.0f}%" for f in result["factors"][:3])
-            label = f"{lga} (uses {state} State figures)" if lga else f"{state} State"
-            return {"band": result["band"], "multiplier": result["multiplier"], "score": result["score"],
-                    "confidence": result["confidence"], "source": "model",
-                    "reason": f"{result['band']}: model score {result['score']:.0f}/100 for {label}. Main factors: {top}."}
-        if country.casefold() == "nigeria" and area:  # an unrecognised area must not earn a bonus
-            return {"band": "Insufficient data", "multiplier": 1, "score": None, "confidence": "Low",
-                    "reason": "Area not recognised. Choose 'local government, State' to apply a need bonus."}
         row = by_name.get(country.casefold())
         if row is None or pd.isna(row["priority_index"]):
             return {"band": "Insufficient data", "multiplier": 1, "score": None, "confidence": "Low",
                     "reason": "Not enough data to score this country, so no bonus applies."}
         score = float(row["priority_index"])
-        band, multiplier = ("Critical", 3) if score >= 66.7 else ("Moderate", 2) if score >= 33.3 else ("Low", 1)
+        if country.casefold() == "nigeria" and area:
+            place = need_model.resolve(area)
+            if not place:  # an unrecognised area must not earn a bonus
+                return {"band": "Insufficient data", "multiplier": 1, "score": None, "confidence": "Low",
+                        "reason": "Area not recognised. Choose 'local government, State' to apply a need bonus."}
+            lga, name = place
+            state = need_model.SCORES[name]
+            result = blended(score, state)
+            label = f"{lga} (uses {name} State figures)" if lga else f"{name} State"
+            return {**result, "confidence": state["confidence"],
+                    "reason": f"{result['band']}: {result['score']:.0f}/100 for {label}, the average of Nigeria's "
+                              f"country score ({score:.0f}) and the state model score ({state['score']:.0f})."}
         facts = []
         if pd.notna(row.get("no_formal_education_pct")):
             facts.append(f"{row['no_formal_education_pct']:.0f}% have no formal education ({int(row['basic_year'])})")
@@ -220,7 +247,8 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
             facts.append(f"{row['learning_adjusted_years']:.1f} learning-adjusted school years ({int(row['lays_year'])})")
         if pd.notna(row.get("gender_gap_pp")):
             facts.append(f"{row['gender_gap_pp']:.1f}-point gender enrolment gap ({int(row['gender_year'])})")
-        return {"band": band, "multiplier": multiplier, "score": round(score, 1),
+        band = band_for(score)
+        return {"band": band, "multiplier": multiplier_for(score), "score": round(score, 1),
                 "confidence": row["data_confidence"],
                 "reason": f"{band}: country score {score:.0f}/100. " + "; ".join(facts) + "."}
 
@@ -256,6 +284,9 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
             return None
         if not same(listing["syllabus"], request["syllabus"]) or same(listing["donor"], request["requester"]):
             return None
+        # "National" means each country's own curriculum, so it cannot cross a border.
+        if same(request["syllabus"], "National") and not same(listing["country"], request["country"]):
+            return None
         if request["mode"] == "local" and not (same_area(listing["area"], request["area"])
                                                and same(listing["country"], request["country"])):
             return None
@@ -275,7 +306,9 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
 
     @router.get("/nigeria/states")
     def nigeria_states():
-        return {"states": [with_rates(s) for s in need_model.ranking()],
+        country_score = float(by_name["nigeria"]["priority_index"])
+        states = [with_rates({**s, "state_score": s["score"], **blended(country_score, s)}) for s in need_model.ranking()]
+        return {"states": states, "country_score": round(country_score, 1),
                 "model": {"type": "Monotonic gradient boosting", "mean_error": round(need_model.MEAN_ERROR, 1),
                           "source": "2021 Multiple Indicator Cluster Survey (NBS and UNICEF), state level"}}
 

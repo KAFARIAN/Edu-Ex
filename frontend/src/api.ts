@@ -1,9 +1,9 @@
 const X = `${import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'}/api/exchange`;
 
 export const PRICES = [
-  ['Low', 'Under ₦2,000'],
-  ['Medium', '₦2,000–5,000'],
-  ['High', 'Above ₦5,000'],
+  ['Low', 'Low-cost'],
+  ['Medium', 'Standard'],
+  ['High', 'Premium'],
 ] as const;
 
 export async function call<T>(path: string, body?: unknown): Promise<T> {
