@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import Nigeria from './Nigeria';
+import Regions from './Regions';
 import { call, PRICES } from './api';
 import './hub.css';
 
@@ -32,7 +33,7 @@ function Detail({ country }: { country: string }) {
       </section>
       {country === 'Nigeria'
         ? <><h3>State scores</h3><Nigeria /></>
-        : <p className="subtext">No state-level data for {country} yet, so the whole country uses one score. Nigeria is our first state-level pilot.</p>}
+        : <Regions country={country} />}
     </>
   );
 }
@@ -40,6 +41,8 @@ function Detail({ country }: { country: string }) {
 export default function Scores({ countries }: { countries: Country[] }) {
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState('');
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  useEffect(() => { call<Record<string, number>>('/regions').then(setCounts).catch(() => {}); }, []);
 
   if (picked) {
     return (
@@ -57,13 +60,13 @@ export default function Scores({ countries }: { countries: Country[] }) {
   return (
     <div className="hub">
       <p className="subtext">Countries and territories, highest need first. Choose one to see its score and credit rates.
-        State scores are available for Nigeria only.</p>
+        Open a country to see its regions where data exists.</p>
       <div className="searchbox"><input aria-label="Search countries" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search a country…" /></div>
       {shown.length === 0 && <p className="subtext">No country matches that search.</p>}
       {shown.map(c => (
         <button key={c.entity} className="hub-row" onClick={() => { setPicked(c.entity); window.scrollTo({ top: 0 }); }}>
           <span className="rank">{c.priority_index === null ? '—' : `#${c.rank}`}</span>
-          <span><b>{c.entity}</b><small>{c.entity === 'Nigeria' ? 'State scores available' : 'Country score only'}</small></span>
+          <span><b>{c.entity}</b><small>{c.entity === 'Nigeria' ? 'State and local government scores' : counts[c.entity] ? `${counts[c.entity]} regions` : 'Country score only'}</small></span>
           <span>{c.priority_index === null ? 'No score' : `${c.priority_index.toFixed(0)}/100`}
             <small>{c.priority_index !== null && c.data_confidence === 'Low' ? 'Low confidence' : ''}</small></span>
           <span>›</span>

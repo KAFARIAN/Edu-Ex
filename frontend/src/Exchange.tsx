@@ -3,6 +3,7 @@ import './exchange.css';
 import Learning from './Learning';
 import { PRICES } from './api';
 import MyItems from './Mine';
+import { RegionOptions } from './Regions';
 import ReportButton from './ReportButton';
 import { defaultSyllabus, levelName, levelOptions } from './education';
 
@@ -114,7 +115,8 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
       <label>Country<select name="country" value={formCountry} onChange={e => setFormCountry(e.target.value)}>
         {countries.map(c => c.entity).sort().map(c => <option key={c}>{c}</option>)}
       </select></label>
-      {field('area', 'Area or town (no home address)', { list: formCountry === 'Nigeria' ? 'ng-places' : undefined, placeholder: formCountry === 'Nigeria' ? 'e.g. Ikeja, Lagos' : 'Town or district' })}
+      {field('area', 'Area or town (no home address)', { list: formCountry === 'Nigeria' ? 'ng-places' : 'region-places', placeholder: formCountry === 'Nigeria' ? 'e.g. Ikeja, Lagos' : 'Town, Region (pick a region if listed)' })}
+      {formCountry !== 'Nigeria' && <RegionOptions country={formCountry} />}
       <label>Price band when new<select name="price" defaultValue="Medium">{PRICES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       {select('category', 'Type', ['Books', 'Past questions', 'Materials'])}
       {field('title', 'Item or subject')}

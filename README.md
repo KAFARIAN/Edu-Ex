@@ -84,3 +84,8 @@ cd backend
 ## Admin code
 
 Set the `ADMIN_CODE` environment variable on the backend (Render: Environment) to require that code before a school can be verified. Without it, verification is open for demos. This is a basic lock, not user security.
+
+## Regional scores
+
+`backend/app/gdl_regions.csv` holds the latest mean years of schooling per region, extracted from the Global Data Lab Subnational Human Development Index (https://globaldatalab.org/shdi/). Follow that site's terms of use and citation. Region scores use this one measure; Nigeria's states use the model above.
+

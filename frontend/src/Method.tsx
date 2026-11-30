@@ -23,8 +23,16 @@ export default function Method({ countries }: { countries: Country[] }) {
         <p>A monotonic gradient boosting model learns the average of six gaps: children not completing, and not attending,
           primary, junior secondary and senior secondary school. A bigger gap can never lower the score. Shapley values show
           what moved each state's score. Because it learns our own rule, it is a proof of concept, not a validated predictor.</p>
+        <p>As a check, its ranking of the 37 states agrees closely with Global Data Lab's years of schooling (rank
+          correlation 0.96, fewer years meaning more need). The two sources may draw on some of the same surveys.</p>
         <p>For credits, a Nigerian area uses the average of Nigeria's country score and its state score. That average is a
           policy choice. Local governments use their state's figures.</p>
+      </section>
+      <section className="panel">
+        <h3>Regions in other countries</h3>
+        <p>Regions are ranked worldwide by mean years of schooling: fewer years gives a higher score from 0 to 100. Credits
+          use the average of that and the country score, or the region score alone where there is no country score. This is
+          one measure and a formula, not AI. Region names follow the source and may differ from official states.</p>
       </section>
       <section className="panel">
         <h3>Credits</h3>
@@ -43,6 +51,7 @@ export default function Method({ countries }: { countries: Country[] }) {
         <h3>Data sources and gaps</h3>
         <ul>
           <li>Country scores: the competition's education datasets (share with no formal education, learning-adjusted school years, enrolment by sex)</li>
+          <li>Regions: Global Data Lab, Subnational Human Development Index, mean years of schooling (globaldatalab.org/shdi)</li>
           <li>Out-of-school figures are shown but not scored, because they are raw counts</li>
           <li>Nigeria states: 2021 Multiple Indicator Cluster Survey, National Bureau of Statistics and UNICEF. Borno covers 7 local governments only.</li>
         </ul>

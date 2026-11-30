@@ -3,6 +3,7 @@ import { BookOpen, ChevronRight, Compass, GraduationCap, HeartHandshake, Repeat 
 import type { ActivityView } from './Exchange';
 import Nigeria from './Nigeria';
 import ReportButton from './ReportButton';
+import { RegionOptions } from './Regions';
 import { PRICES } from './api';
 import { levelName } from './education';
 import './exchange.css';
@@ -243,7 +244,8 @@ export function LocalExchange({ countries, openActivity }: { countries: Country[
         <label>Country<select value={country} onChange={e => setCountry(e.target.value)}>
           {countries.map(c => c.entity).sort().map(c => <option key={c}>{c}</option>)}
         </select></label>
-        <label>Your area<input list={country === 'Nigeria' ? 'ng-places' : undefined} value={area} onChange={e => setArea(e.target.value)} placeholder="e.g. Ikeja" /></label>
+        {country !== 'Nigeria' && <RegionOptions country={country} />}
+        <label>Your area<input list={country === 'Nigeria' ? 'ng-places' : 'region-places'} value={area} onChange={e => setArea(e.target.value)} placeholder="e.g. Ikeja" /></label>
         <button type="button" className="primary" onClick={() => openActivity('request')}>I need something</button>
       </section>
       <h3>Needed {area.trim() ? `in ${area.trim()}` : `across ${country}`}</h3>
@@ -299,7 +301,7 @@ export function Explore({ countries, go }: { countries: Country[]; go: (tab: 'co
       <ReportButton />
       <section className="panel">
         <div className="ex-row"><h3>Where to reach next</h3><button className="refresh" onClick={download}>Download CSV</button></div>
-        <p className="subtext">Current demand and deliveries, ordered by need score. Nigerian areas average the country score and a state model score, so compare them with other countries with care. This is a live view, not a forecast. Includes sample data.</p>
+        <p className="subtext">Current demand and deliveries, ordered by need score. Areas that match a region average the country score with a regional score, so compare them with care. This is a live view, not a forecast. Includes sample data.</p>
         <div className="table-wrap"><table>
           <thead><tr><th>COUNTRY</th><th>AREA</th><th>NEED</th><th>OPEN</th><th>SENT</th></tr></thead>
           <tbody>{rows.map(r => (

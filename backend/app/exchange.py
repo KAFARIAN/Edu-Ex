@@ -1,8 +1,9 @@
 """Edu-Ex: request-first exchange of used learning materials.
 
 One credit rule for every country: multiplier = 1 + 2 x need score / 100. The score
-is the rule-based country score; for a recognised Nigerian area it is the average of
-the country score and the state score from the model in need_model.py. Titles are matched with character n-gram TF-IDF
+is the rule-based country score. For a recognised area it is the average of the country
+score and a regional score: the model in need_model.py for Nigeria's states, and mean
+years of schooling (regions.py) elsewhere. Titles are matched with character n-gram TF-IDF
 similarity. Matching rules and the credit formula are fixed, not learned.
 """
 import hmac
@@ -19,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-from app import need_model
+from app import need_model, regions
 
 DB_PATH = Path(os.getenv("EXCHANGE_DB", Path(__file__).resolve().parents[1] / "exchange.db"))
 
@@ -227,8 +228,24 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         score = (country_score + state["score"]) / 2
         return {"score": round(score, 1), "band": band_for(score), "multiplier": multiplier_for(score)}
 
+    def region_result(country_score, region: dict) -> dict:
+        if country_score is None:
+            score = region["region_score"]
+            return {"score": score, "band": band_for(score), "multiplier": multiplier_for(score)}
+        return blended(country_score, {"score": region["region_score"]})
+
+    def country_score_of(country: str):
+        row = by_name.get(country.casefold())
+        return None if row is None or pd.isna(row["priority_index"]) else float(row["priority_index"])
+
     def need(country: str, area: str = "") -> dict:
         row = by_name.get(country.casefold())
+        region = regions.find(country, area) if area and country.casefold() != "nigeria" else None
+        if region:
+            result = region_result(country_score_of(country), region)
+            return {**result, "confidence": "Low (one measure)",
+                    "reason": f"{result['band']}: {result['score']:.0f}/100 for {region['region']}. Mean schooling is "
+                              f"{region['years']:.1f} years ({region['year']}, Global Data Lab)."}
         if row is None or pd.isna(row["priority_index"]):
             return {"band": "Insufficient data", "multiplier": 1, "score": None, "confidence": "Low",
                     "reason": "Not enough data to score this country, so no bonus applies."}
@@ -316,6 +333,16 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         return {"states": states, "country_score": round(country_score, 1),
                 "model": {"type": "Monotonic gradient boosting", "mean_error": round(need_model.MEAN_ERROR, 1),
                           "source": "2021 Multiple Indicator Cluster Survey (NBS and UNICEF), state level"}}
+
+    @router.get("/regions")
+    def region_counts():
+        return regions.counts()
+
+    @router.get("/regions/{country}")
+    def country_regions(country: str):
+        score = country_score_of(country)
+        rows = [with_rates({**r, **region_result(score, r)}) for r in regions.in_country(country)]
+        return {"country_score": score, "regions": sorted(rows, key=lambda r: (-r["score"], r["region"]))}
 
     @router.get("/nigeria/places")
     def nigeria_places():
