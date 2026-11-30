@@ -181,7 +181,7 @@ function CountryDonation({ country, requests, openActivity }:
           </button>
         ))}
       </div>
-      <p className="subtext">{country === 'Nigeria' ? 'Each area has its own credit rate, shown on the request. See Nigeria AI scores for why.'
+      <p className="subtext">{country === 'Nigeria' ? 'Each area has its own credit rate, shown on the request. See Need scores for why.'
         : need?.rates && `Credits per item: ${PRICES.map(([k, label]) => `${need.rates![k]} (${label})`).join(', ')}.`}
         {' '}Rates are for Like New; Good earns 90% and Acceptable 75%. Credits have no cash value.</p>
       {shown.length === 0 && <p className="subtext">No open {category.toLowerCase()} requests in {country} yet.</p>}
