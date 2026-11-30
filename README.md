@@ -3,8 +3,8 @@
 Used learning materials, sent where they are needed most.
 Team Vident · 10Alytics Global Hackathon 2026 · Education track · SDG 12
 
-**Team:** Waniko Sebastine, [add every other member]
-**Live app:** [add link]
+**Team:** Amobi David, Taiwo David, Waniko Sebastine
+**Live app:** 
 
 ## Problem
 Learning need is uneven, and usable materials can sit unused while other learners go without. Edu-Ex is a request-first exchange that prioritises school donations using education data, and records what happens after delivery.
