@@ -16,7 +16,6 @@ Learning need is uneven, and usable materials can sit unused while other learner
 - Pending credits, released when the recipient confirms condition; rejected deliveries are voided
 - Learning tracker: class average before and after (no children's names)
 - Books reused, fulfilment rate and usable delivery rate
-- Country dashboard and a reusable-materials scenario planner
 
 ## Data
 The four datasets supplied for the hackathon are in `backend/data/`: basic education share, learning-adjusted years of schooling, gender education gap and out-of-school children.
@@ -64,9 +63,6 @@ cd backend
 **Frontend (Vercel)**
 - Root directory: `frontend`, preset Vite
 - Environment: `VITE_API_URL=<backend address, no trailing slash>`
-
-## Impact estimate
-The planner's costs and weights are editable placeholder assumptions, not measured data.
 
 ## Limitations
 - Need is scored per country, not per school.
