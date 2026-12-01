@@ -8,6 +8,7 @@ import Method from './Method';
 import Admin from './Admin';
 import Account from './Account';
 import { AuthProvider, OpenAccount, useAuth } from './auth';
+import { supabase } from './supabase';
 import { GraduationCap, Globe2, Search, ShieldAlert, Sparkles, Users, Info, RefreshCw, House, HeartHandshake, Repeat, Compass, Wallet as WalletIcon, Lock, UserRound } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
@@ -25,6 +26,9 @@ function Shell(){
  useEffect(()=>{load()},[]);
  const filtered=useMemo(()=>countries.filter(c=>c.entity.toLowerCase().includes(query.toLowerCase())),[countries,query]);
  const choose=(c:Country)=>{setSelected(c);setTab('countries')};
+  useEffect(()=>{if(!me&&!recovering)setTab('home')},[me,recovering]);
+ // Log in first: nothing else is shown until there is an account with a display name.
+ if(supabase&&(!me?.name||recovering))return <div style={{width:'100%',maxWidth:440,margin:'0 auto',padding:'48px 16px'}}><header style={{textAlign:'center',marginBottom:24}}><h1>Edu-Ex</h1><p>Donate or swap learning materials, and send help where it is needed most.</p></header><Account/></div>;
  return <OpenAccount.Provider value={()=>setTab('account')}><div className="app-shell"><Splash/><PlaceOptions/><datalist id="all-countries">{countries.map(c=><option key={c.entity} value={c.entity}/>)}</datalist><aside className="sidebar"><div className="brand"><div className="brand-mark"><GraduationCap size={23}/></div><div><b>Edu-Ex</b><span>BOOKS WHERE NEEDED</span></div></div><div className="workspace"><span className="eyebrow">ACTIONS</span>{nav('home',<House size={17}/>,'Home')}{nav('donate',<HeartHandshake size={17}/>,'Donate')}{nav('local',<Repeat size={17}/>,'Local exchange')}{nav('wallet',<WalletIcon size={17}/>,'Credits & books')}{nav('ai',<Sparkles size={17}/>,'Need scores')}{nav('explore',<Compass size={17}/>,'Explore')}{nav('exchange',<Users size={17}/>,'My activity')}<span className="eyebrow data-group">DATA</span>{nav('countries',<Globe2 size={17}/>,'Country explorer')}{nav('method',<Info size={17}/>,"How it's calculated")}{me?.is_admin&&nav('admin',<Lock size={17}/>,'Admin')}{nav('account',<UserRound size={17}/>,me?'Account':'Log in')}</div><div className="side-bottom"><div className="status-dot"/> <span>Dataset engine online</span><small>4 datasets · CSV source</small></div></aside>
  <main className="main"><header className="topbar"><div><span className="eyebrow">EDU-EX</span><h1>{{home:'Home',ai:'Need scores',wallet:'Credits & books',donate:'Donate',local:'Local exchange',explore:'Explore',exchange:'My activity',countries:'Country explorer',method:"How it's calculated",admin:'Admin',account:'Account'}[tab]}</h1></div><button className="refresh" onClick={load}><RefreshCw size={15}/> Refresh data</button></header>
  {error&&<div className="error"><ShieldAlert size={18}/><div><b>Backend connection issue</b><p>{error} Start the API using the instructions in the project README.</p></div></div>}
