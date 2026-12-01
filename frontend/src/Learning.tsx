@@ -1,17 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-
-const URL = `${import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'}/api/learning`;
+import { request } from './api';
 
 type Row = { delivery_id: number; baseline: number; baseline_learners: number; followup: number | null;
   followup_learners: number | null; change: number | null };
 
-export default function Learning({ deliveryId, status }: { deliveryId: number; status: string }) {
+export default function Learning({ deliveryId, status, canEdit }: { deliveryId: number; status: string; canEdit: boolean }) {
   const [row, setRow] = useState<Row | null>(null);
   const [error, setError] = useState('');
 
-  const load = () => fetch(URL)
-    .then(r => r.json())
-    .then((rows: Row[]) => setRow(rows.find(x => x.delivery_id === deliveryId) ?? null))
+  const load = () => request<Row[]>('/api/learning')
+    .then(rows => setRow(rows.find(x => x.delivery_id === deliveryId) ?? null))
     .catch(() => setError('Could not load learning records.'));
   useEffect(() => { load(); }, [deliveryId]);
 
@@ -20,14 +18,8 @@ export default function Learning({ deliveryId, status }: { deliveryId: number; s
     const data = new FormData(e.currentTarget);
     setError('');
     try {
-      const res = await fetch(`${URL}/${deliveryId}/${step}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ average: Number(data.get('average')), learners: Number(data.get('learners')) }),
-      });
-      if (!res.ok) {
-        const detail = (await res.json().catch(() => null))?.detail;
-        throw new Error(typeof detail === 'string' ? detail : 'Please check the numbers.');
-      }
+      await request(`/api/learning/${deliveryId}/${step}`,
+        { average: Number(data.get('average')), learners: Number(data.get('learners')) });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save.');
@@ -45,7 +37,7 @@ export default function Learning({ deliveryId, status }: { deliveryId: number; s
             ? `Before: ${row.baseline}% (${row.baseline_learners} learners). Follow-up: Pending.`
             : `Before: ${row.baseline}% (${row.baseline_learners} learners). After: ${row.followup}% (${row.followup_learners} learners). Change: ${row.change! > 0 ? '+' : ''}${row.change} points.`}
       </p>
-      {step && (
+      {step && canEdit && (
         <form key={step} className="ex-form" onSubmit={save(step)}>
           <label>{step === 'baseline' ? 'Class average before (%)' : 'Class average after (%)'}
             <input name="average" type="number" min={0} max={100} step="any" required />

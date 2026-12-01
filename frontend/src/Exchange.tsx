@@ -1,14 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import './exchange.css';
 import Learning from './Learning';
-import { PRICES } from './api';
+import { PRICES, call, request as api } from './api';
+import { LoginPrompt, sameName, useAuth } from './auth';
 import MyItems from './Mine';
 import { RegionOptions } from './Regions';
 import ReportButton from './ReportButton';
 import { defaultSyllabus, levelName, levelOptions } from './education';
 
-const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
-const X = `${API}/api/exchange`;
 const CONDITIONS = ['Like New', 'Good', 'Acceptable'];
 
 type Need = { band: string; multiplier: number; reason: string; confidence: string };
@@ -20,17 +19,6 @@ type Delivery = { id: number; requester: string; donor: string; title: string; q
   status: string; condition: string; mode: string };
 type Stats = { books_reused: number; critical_books: number; credits_released: number; credits_pending: number;
   fulfilment_rate: number | null; usable_rate: number | null };
-
-async function call<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(X + path, body === undefined ? undefined : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const detail = (await res.json().catch(() => null))?.detail;
-    throw new Error(typeof detail === 'string' ? detail : 'Please check the form and try again.');
-  }
-  return res.json();
-}
 
 const bandClass = (band: string) =>
   `band ${band === 'Critical' ? 'high' : band === 'Moderate' ? 'moderate' : band === 'Low' ? 'lower' : 'insufficient-data'}`;
@@ -48,9 +36,7 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
   const [message, setMessage] = useState('');
   const [formCountry, setFormCountry] = useState('Nigeria');
   const [filters, setFilters] = useState(NO_FILTERS);
-  const [locked, setLocked] = useState(false);
-  const [code, setCode] = useState('');
-  useEffect(() => { call<{ locked: boolean }>('/admin').then(a => setLocked(a.locked)).catch(() => {}); }, []);
+  const { me } = useAuth();
 
   const load = async () => {
     const [r, d, s] = await Promise.all([call<Req[]>('/requests'), call<Delivery[]>('/deliveries'), call<Stats>('/stats')]);
@@ -141,12 +127,12 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
       <div className="ex-tabs">
         {([['requests', 'Requests'], ['request', 'Post a request'], ['list', 'List an item'], ['deliveries', 'Deliveries'], ['mine', 'My items']] as const)
           .map(([key, label]) => (
-            <button key={key} className={view === key ? 'primary' : 'refresh'} onClick={() => { setView(key); setMessage(''); }}>
+            <button key={key} className={view === key ? 'primary' : 'refresh'} onClick={() => { setView(key); run(load); }}>
               {label}
             </button>
           ))}
       </div>
-      <p className="subtext">Demo with sample data. One credit rule for every country, based on the recipient's need. Credits have no cash value.</p>
+      <p className="subtext">Includes sample data. One credit rule for every country, based on the recipient's need. Credits have no cash value.</p>
       {message && <p className="ex-message" role="status">{message}</p>}
 
       {view === 'requests' && (
@@ -162,13 +148,6 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
             <button type="button" className="refresh" onClick={() => setFilters(NO_FILTERS)}>Clear filters</button>
           </div>
           <p className="subtext" role="status">Showing {visible.length} of {requests.length} requests.</p>
-          {locked && requests.some(r => !r.verified) && (
-            <div className="panel ex-form">
-              <label>Admin code (needed to verify schools)
-                <input type="password" autoComplete="off" value={code} onChange={e => setCode(e.target.value)} />
-              </label>
-            </div>
-          )}
         </>
       )}
 
@@ -184,39 +163,45 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
           {r.mode === 'impact' && <p>{r.need.reason} Data confidence: {r.need.confidence}.</p>}
           {r.verified
             ? <button className="refresh" onClick={() => findMatches(r.id)}>Find matches</button>
-            : <button className="refresh" onClick={() => run(async () => { await call(`/requests/${r.id}/verify`, { code }); await load(); })}>
-                {locked ? 'Awaiting verification — verify (admin)' : 'Awaiting verification — verify (demo admin)'}
-              </button>}
+            : me?.is_admin
+              ? <button className="refresh" onClick={() => run(async () => { await api(`/api/admin/schools/${r.id}/verify`, undefined, 'POST'); await load(); })}>
+                  Verify this school
+                </button>
+              : <p>Awaiting verification by an admin.</p>}
           {open === r.id && (matches.length === 0
             ? <p>No matching books yet. Level and syllabus must match; local requests also need the same area.</p>
             : matches.map(m => (
               <div className="ex-row ex-match" key={m.id}>
                 <p><b>{m.title}</b> · {m.condition}, {m.edition_year} edition · {m.donor}, {m.area}
                   <br />Why this match: {m.why}.</p>
-                <button className="primary" onClick={() => send(r.id, m.id)}>
-                  Send {m.send_quantity} for {m.estimated_credits} credits
-                </button>
+                {sameName(me, m.donor) && !sameName(me, r.requester)
+                  ? <button className="primary" onClick={() => send(r.id, m.id)}>
+                      Send {m.send_quantity} for {m.estimated_credits} credits
+                    </button>
+                  : <span className="subtext">Only {m.donor} can send this.</span>}
               </div>
             )))}
           {r.mode === 'local' && <p>Meet only at a public point such as a school or library. Under-18s need a guardian.</p>}
         </div>
       ))}
 
-      {view === 'request' && (
+      {(view === 'request' || view === 'list') && !me?.name && <LoginPrompt to={view === 'request' ? 'post a request' : 'list an item'} />}
+
+      {view === 'request' && me?.name && (
         <form className="panel ex-form" onSubmit={submit('requests')}>
           <label>Mode<select name="mode">
             <option value="impact">Impact (school donation)</option>
             <option value="local">Local (swap nearby)</option>
           </select></label>
-          {field('requester', 'School or display name')}
+          <p className="subtext">Posting as <b>{me.name}</b></p>
           {shared}
           <button className="primary">Post request</button>
         </form>
       )}
 
-      {view === 'list' && (
+      {view === 'list' && me?.name && (
         <form className="panel ex-form" onSubmit={submit('listings')}>
-          {field('donor', 'Donor display name')}
+          <p className="subtext">Listing as <b>{me.name}</b></p>
           {shared}
           {field('edition_year', 'Edition year', { type: 'number', min: 1990, max: 2027, defaultValue: 2022, minLength: undefined })}
           {select('condition', 'Condition', CONDITIONS)}
@@ -233,10 +218,12 @@ export default function Exchange({ countries, initialView = 'requests' }: { coun
           <div className="panel ex-card" key={d.id}>
             <div className="ex-row"><b>{d.quantity} × {d.title} → {d.requester}</b><span className="band">{d.status}</span></div>
             <p>From {d.donor} · listed as {d.condition} · {d.credits} credits</p>
-            {d.mode === 'impact' && <Learning deliveryId={d.id} status={d.status} />}
-            {d.status === 'pending' && (
+            {d.mode === 'impact' && <Learning deliveryId={d.id} status={d.status} canEdit={!!me?.is_admin || sameName(me, d.requester)} />}
+            {d.status === 'pending' && !((sameName(me, d.requester) || me?.is_admin) && !sameName(me, d.donor))
+              && <p>Waiting for {d.requester} to confirm.</p>}
+            {d.status === 'pending' && (sameName(me, d.requester) || me?.is_admin) && !sameName(me, d.donor) && (
               <div className="ex-tabs">
-                <span className="subtext">Recipient: condition received?</span>
+                <span className="subtext">Condition received?</span>
                 {[...CONDITIONS, 'Not usable'].map(c => (
                   <button key={c} className="refresh" onClick={() => run(async () => {
                     await call(`/deliveries/${d.id}/confirm`, { received_condition: c }); await load();

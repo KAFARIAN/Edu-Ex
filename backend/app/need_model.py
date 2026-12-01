@@ -10,6 +10,7 @@ rule (the average of the six gaps), so it is a proof of concept, not a
 validated predictor.
 """
 import json
+from functools import lru_cache
 from itertools import combinations
 from math import factorial
 from pathlib import Path
@@ -19,7 +20,8 @@ import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 HERE = Path(__file__).resolve().parent
-STATES = pd.read_csv(HERE / "ng_states.csv").set_index("state")
+STATES = pd.read_csv(HERE / "ng_states.csv").set_index("state")  # the original data
+ORIGINAL_SOURCE = "2021 Multiple Indicator Cluster Survey (NBS and UNICEF), state level"
 LGAS: dict = json.loads((HERE / "ng_lgas.json").read_text(encoding="utf-8"))
 
 FEATURES = {
@@ -30,7 +32,6 @@ FEATURES = {
     "attendance_junior": "Not attending at junior secondary level",
     "attendance_senior": "Not attending at senior secondary level",
 }
-GAPS = 100 - STATES[list(FEATURES)].to_numpy(dtype=float)  # higher always means more need
 N = len(FEATURES)
 
 
@@ -38,30 +39,23 @@ def rule_score(gaps: np.ndarray) -> np.ndarray:
     return gaps.mean(axis=1)
 
 
-def training_points(rows: int = 8000) -> np.ndarray:
+def training_points(gaps: np.ndarray, rows: int = 8000) -> np.ndarray:
     """Synthetic indicator mixes. The 37 real states are kept for checking."""
     rng = np.random.default_rng(42)
-    a, b = GAPS[rng.integers(0, len(GAPS), rows)], GAPS[rng.integers(0, len(GAPS), rows)]
+    a, b = gaps[rng.integers(0, len(gaps), rows)], gaps[rng.integers(0, len(gaps), rows)]
     mix = rng.random((rows, 1))
     near_real = np.clip(a * mix + b * (1 - mix) + rng.normal(0, 8, (rows, N)), 0, 100)
     anywhere = rng.uniform(0, 100, (rows // 4, N))
     return np.vstack([near_real, anywhere])
 
 
-_train = training_points()
-MODEL = HistGradientBoostingRegressor(monotonic_cst=[1] * N, max_iter=300, learning_rate=0.08, random_state=42)
-MODEL.fit(_train, rule_score(_train))
-PREDICTED = MODEL.predict(GAPS)
-MEAN_ERROR = float(np.abs(PREDICTED - rule_score(GAPS)).mean())
-
-
-def shapley(row: np.ndarray) -> np.ndarray:
+def shapley(model, gaps: np.ndarray, row: np.ndarray) -> np.ndarray:
     """Exact Shapley values (what SHAP estimates), using the 37 states as background."""
     subsets = [c for size in range(N + 1) for c in combinations(range(N), size)]
-    mixed = np.tile(GAPS, (len(subsets), 1, 1))
+    mixed = np.tile(gaps, (len(subsets), 1, 1))
     for k, subset in enumerate(subsets):
         mixed[k][:, list(subset)] = row[list(subset)]
-    means = MODEL.predict(mixed.reshape(-1, N)).reshape(len(subsets), len(GAPS)).mean(axis=1)
+    means = model.predict(mixed.reshape(-1, N)).reshape(len(subsets), len(gaps)).mean(axis=1)
     value = {frozenset(c): float(v) for c, v in zip(subsets, means)}
     result = np.zeros(N)
     for i in range(N):
@@ -76,22 +70,46 @@ def band(score: float) -> str:
     return "Critical" if score >= 50 else "Moderate" if score >= 30 else "Low"
 
 
-def _build() -> dict:
+@lru_cache(maxsize=4)
+def _train(rows: tuple, original: bool):
+    """Trains on one table of rates. rows = ((state, six rates), ...)."""
+    names = [r[0] for r in rows]
+    gaps = 100 - np.array([r[1:] for r in rows], dtype=float)  # higher always means more need
+    points = training_points(gaps)
+    model = HistGradientBoostingRegressor(monotonic_cst=[1] * N, max_iter=300, learning_rate=0.08, random_state=42)
+    model.fit(points, rule_score(points))
+    predicted = model.predict(gaps)
     out = {}
-    for i, state in enumerate(STATES.index):
-        score = float(PREDICTED[i])
+    for i, state in enumerate(names):
+        score = float(predicted[i])
         factors = sorted(
-            ({"label": label, "gap": round(float(GAPS[i, j]), 1), "effect": round(float(effect), 1)}
-             for j, (label, effect) in enumerate(zip(FEATURES.values(), shapley(GAPS[i])))),
+            ({"label": label, "gap": round(float(gaps[i, j]), 1), "effect": round(float(effect), 1)}
+             for j, (label, effect) in enumerate(zip(FEATURES.values(), shapley(model, gaps, gaps[i])))),
             key=lambda f: -abs(f["effect"]))
         out[state] = {"state": state, "score": round(score, 1), "band": band(score),
                       "multiplier": round(1 + 2 * score / 100, 2), "factors": factors,
                       "lga_count": len(LGAS[state]),
-                      "confidence": "Low (only 7 local governments surveyed)" if state == "Borno" else "State-level"}
-    return out
+                      "confidence": "Low (only 7 local governments surveyed)" if original and state == "Borno"
+                      else "State-level"}
+    return out, float(np.abs(predicted - rule_score(gaps)).mean()), model
 
 
-SCORES = _build()
+def train(frame: pd.DataFrame):
+    """Returns (scores by state, mean error, model) for a table indexed by state."""
+    frame = frame.loc[STATES.index, list(FEATURES)]
+    rows = tuple((state, *map(float, values)) for state, values in zip(frame.index, frame.to_numpy()))
+    return _train(rows, frame.astype(float).equals(STATES[list(FEATURES)].astype(float)))
+
+
+def activate(frame: pd.DataFrame, source: str) -> None:
+    """Retrains and swaps the live scores."""
+    global SCORES, MEAN_ERROR, MODEL, SOURCE, DATA
+    scores, error, model = train(frame)
+    SCORES, MEAN_ERROR, MODEL, SOURCE = scores, error, model, source
+    DATA = frame.loc[STATES.index, list(FEATURES)]
+
+
+activate(STATES, ORIGINAL_SOURCE)
 
 
 def _key(text: str) -> str:

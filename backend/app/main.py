@@ -9,6 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from sklearn.cluster import KMeans
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import StandardScaler
+from app.admin import router as admin_router
+from app.auth import router as auth_router
 from app.exchange import create_router
 from app.learning import router as learning_router
 
@@ -132,6 +134,8 @@ def build_profiles():
 PROFILES = build_profiles()
 app.include_router(create_router(PROFILES))
 app.include_router(learning_router)
+app.include_router(admin_router)
+app.include_router(auth_router)
 
 def profile_record(r):
     result = {}

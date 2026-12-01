@@ -55,3 +55,14 @@
 @media(prefers-reduced-motion:reduce){.splash,.splash *{animation:none!important}}
 .method p,.method li{font-size:13px;line-height:1.6;color:#b5c4d6}
 .method b{color:#edf4ff}
+.admin-login{display:flex;flex-direction:column;gap:12px;width:100%;max-width:380px;margin:0 auto}
+.admin-login label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#8ba0b7}
+.admin-login input{width:100%;background:#101f33;border:1px solid #2b4057;border-radius:8px;color:#edf4ff;padding:10px 12px}
+.admin-login .primary{align-self:stretch}
+.admin-error{color:#ff9c8a;font-size:12px;margin:0}
+.hub .refresh.admin-button{font-size:12px}
+.admin-item{border-top:1px solid #203249;padding:10px 0;font-size:12px}
+.admin-approve{margin-top:12px}
+.hub input[type=file]{max-width:100%;font-size:12px;color:#9aadc2}
+.hub section.panel .table-wrap{max-height:320px;overflow:auto;margin:8px 0}
+.admin-form{display:flex;flex-direction:column;gap:12px}

@@ -4,12 +4,12 @@ import type { ActivityView } from './Exchange';
 import Nigeria from './Nigeria';
 import ReportButton from './ReportButton';
 import { RegionOptions } from './Regions';
-import { PRICES } from './api';
+import { PRICES, call } from './api';
+import { LoginPrompt, sameName, useAuth } from './auth';
 import { levelName } from './education';
 import './exchange.css';
 import './hub.css';
 
-const X = `${import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'}/api/exchange`;
 const CATEGORIES = ['Books', 'Past questions', 'Materials'] as const;
 const PRICE_BASE: Record<string, number> = { Low: 10, Medium: 20, High: 30 };
 
@@ -20,17 +20,6 @@ type Req = { id: number; mode: 'impact' | 'local'; requester: string; country: s
   level: string; syllabus: string; category: string; price: string; remaining: number; verified: number; need: Need };
 type Delivery = { id: number; country: string; area: string; mode: string; category: string; quantity: number; status: string };
 type Stats = { books_reused: number; credits_released: number; fulfilment_rate: number | null; usable_rate: number | null };
-
-async function call<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(X + path, body === undefined ? undefined : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const detail = (await res.json().catch(() => null))?.detail;
-    throw new Error(typeof detail === 'string' ? detail : 'Please check the form and try again.');
-  }
-  return res.json();
-}
 
 function useData<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
@@ -113,16 +102,15 @@ function NeedCard({ request, openActivity }: { request: Req; openActivity: (v: A
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const { me } = useAuth();
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    const donor = String(form.get('donor')).trim();
-    if (donor.toLowerCase() === request.requester.toLowerCase()) { setMessage('You cannot fulfil your own request.'); return; }
     setBusy(true); setMessage('');
     try {
       const listing = await call<{ id: number }>('/listings', {
-        donor, country: request.mode === 'local' ? request.country : String(form.get('country')), area: request.mode === 'local' ? request.area : String(form.get('area')),
+        country: request.mode === 'local' ? request.country : String(form.get('country')), area: request.mode === 'local' ? request.area : String(form.get('area')),
         title: request.title, level: request.level, syllabus: request.syllabus, category: request.category, price: request.price,
         edition_year: Number(form.get('edition_year')), condition: form.get('condition'), quantity: Number(form.get('quantity')),
       });
@@ -142,11 +130,13 @@ function NeedCard({ request, openActivity }: { request: Req; openActivity: (v: A
       </div>
       <p>{request.requester} · {request.area}, {request.country}</p>
       <p>Earn about <b>{request.mode === 'impact' ? request.need.rates?.[request.price] : PRICE_BASE[request.price]} credits</b> per item (Like New).</p>
-      {!request.verified ? <p>Awaiting school verification by an admin under My activity.</p>
+      {!request.verified ? <p>Awaiting school verification by an admin.</p>
+        : !me?.name ? <LoginPrompt to="fulfil this request" />
+        : sameName(me, request.requester) ? <p>This is your request.</p>
         : !open ? <button className="primary" onClick={() => setOpen(true)}>Fulfil this request</button>
         : (
           <form className="ex-form" onSubmit={submit}>
-            <label>Your display name<input name="donor" required minLength={2} maxLength={60} /></label>
+            <p className="subtext">Giving as <b>{me.name}</b></p>
             {request.mode === 'impact' && <label>Your country (donate from anywhere)<input name="country" list="all-countries" defaultValue={request.country} required minLength={2} maxLength={60} /></label>}
             {request.mode === 'impact' && <label>Your area or town<input name="area" required minLength={2} maxLength={60} /></label>}
             <label>Quantity<input name="quantity" type="number" min={1} max={request.remaining} defaultValue={1} required /></label>

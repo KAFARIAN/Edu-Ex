@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { call } from './api';
+import { LoginPrompt, sameName, useAuth } from './auth';
 import { levelName } from './education';
 import './exchange.css';
 import './hub.css';
@@ -10,16 +11,16 @@ type Item = { id: number; donor: string; area: string; country: string; title: s
   condition: string; available: number; cost: number };
 
 export default function Wallet() {
-  const [name, setName] = useState('Demo Reader');
+  const { me } = useAuth();
   const [purse, setPurse] = useState<Purse | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const user = name.trim();
+  const user = me?.name ?? '';
 
   const load = async () => {
     setItems(await call<Item[]>('/shop'));
-    setPurse(user.length >= 2 ? await call<Purse>(`/wallet/${encodeURIComponent(user)}`) : null);
+    setPurse(user ? await call<Purse>('/wallet') : null);
   };
   useEffect(() => { load().catch(() => setMessage('Could not load. Wait a moment and try again.')); }, [user]);
 
@@ -33,12 +34,11 @@ export default function Wallet() {
   return (
     <div className="hub">
       <section className="panel ex-form">
-        <label>Your display name<input value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>
+        {user ? <p className="subtext">Wallet of <b>{user}</b></p> : <LoginPrompt to="see your credits" />}
         <div className="price-box"><small>Balance</small><span className="credit">{purse?.balance ?? '—'} credits</span></div>
         <div className="price-box"><small>Waiting for confirmation</small><span className="credit">{purse?.pending ?? '—'}</span></div>
       </section>
-      <p className="subtext">Demo wallet with no login. "Demo Reader" starts with 100 sample credits. Credits have no cash value.
-        Earn them by donating or swapping, then use them here.</p>
+      <p className="subtext">Credits have no cash value. Earn them by donating or swapping, then use them here.</p>
       {message && <p className="ex-message" role="status">{message}</p>}
       {purse?.orders.map(o => (
         <div className="panel ex-card" key={o.id}>
@@ -58,10 +58,12 @@ export default function Wallet() {
         <div className="panel ex-card" key={i.id}>
           <div className="ex-row"><b>{i.title} ({levelName(i.country, i.level)})</b><span className="credit">{i.cost} credits</span></div>
           <p>{i.condition} · {i.available} available · {i.donor}, {i.area}, {i.country}</p>
-          <button className="primary" disabled={busy || user.length < 2}
-            onClick={() => act('/orders', { buyer: user, listing_id: i.id }, 'Reserved. Confirm once you have received it.')}>
-            Get with credits
-          </button>
+          {!user ? <LoginPrompt to="get this item" />
+            : sameName(me, i.donor) ? <p>This is your item.</p>
+            : <button className="primary" disabled={busy}
+                onClick={() => act('/orders', { listing_id: i.id }, 'Reserved. Confirm once you have received it.')}>
+                Get with credits
+              </button>}
         </div>
       ))}
     </div>

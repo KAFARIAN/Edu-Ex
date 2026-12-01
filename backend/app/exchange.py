@@ -6,23 +6,19 @@ score and a regional score: the model in need_model.py for Nigeria's states, and
 years of schooling (regions.py) elsewhere. Titles are matched with character n-gram TF-IDF
 similarity. Matching rules and the credit formula are fixed, not learned.
 """
-import hmac
-import os
 import re
-import sqlite3
-from contextlib import contextmanager
-from pathlib import Path
+from datetime import datetime, timezone
 from typing import Literal
 
 import pandas as pd
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from app import need_model, regions
-
-DB_PATH = Path(os.getenv("EXCHANGE_DB", Path(__file__).resolve().parents[1] / "exchange.db"))
+from app.auth import User, require_user
+from app.store import POSTGRES, create_tables, db
 
 # Credits per item by price band (low cost, standard, premium). No currency conversion is needed.
 PRICE_CREDITS = {"Low": 10, "Medium": 20, "High": 30}
@@ -60,7 +56,7 @@ class Base(BaseModel):
 
 class NewRequest(Base):
     mode: Mode
-    requester: str = Field(min_length=2, max_length=60)
+    requester: str = Field(default="", max_length=60)  # set from the account
     country: str = Field(min_length=2, max_length=60)
     area: str = Field(min_length=2, max_length=60)
     title: str = Field(min_length=2, max_length=100)
@@ -72,7 +68,7 @@ class NewRequest(Base):
 
 
 class NewListing(Base):
-    donor: str = Field(min_length=2, max_length=60)
+    donor: str = Field(default="", max_length=60)  # set from the account
     country: str = Field(min_length=2, max_length=60)
     area: str = Field(min_length=2, max_length=60)
     title: str = Field(min_length=2, max_length=100)
@@ -91,7 +87,6 @@ class NewDelivery(Base):
 
 
 class NewOrder(Base):
-    buyer: str = Field(min_length=2, max_length=60)
     listing_id: int
 
 
@@ -99,37 +94,20 @@ class OrderReceipt(Base):
     received: bool
 
 
-class Verification(Base):
-    code: str = Field(default="", max_length=100)
-
-
 class Receipt(Base):
     received_condition: Literal["Like New", "Good", "Acceptable", "Not usable"]
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY, mode TEXT, requester TEXT, country TEXT,
-  area TEXT, title TEXT, level TEXT, syllabus TEXT, quantity INTEGER, remaining INTEGER, verified INTEGER);
-CREATE TABLE IF NOT EXISTS listings(id INTEGER PRIMARY KEY, donor TEXT, country TEXT, area TEXT, title TEXT,
-  level TEXT, syllabus TEXT, edition_year INTEGER, condition TEXT, quantity INTEGER, available INTEGER);
-CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY, request_id INTEGER, listing_id INTEGER,
-  quantity INTEGER, match_score REAL, multiplier INTEGER, credits INTEGER, status TEXT,
-  created TEXT DEFAULT CURRENT_TIMESTAMP);
-CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, buyer TEXT, listing_id INTEGER, credits INTEGER,
-  status TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
-CREATE TABLE IF NOT EXISTS grants(id INTEGER PRIMARY KEY, user TEXT, credits INTEGER, note TEXT);
-"""
+def insert(con, table: str, data: dict) -> int:
+    sql = f"INSERT INTO {table}({','.join(data)}) VALUES({','.join('?' * len(data))}) RETURNING id"
+    return con.execute(sql, tuple(data.values())).fetchone()[0]
 
 
-@contextmanager
-def db():
-    con = sqlite3.connect(DB_PATH, timeout=10)
-    con.row_factory = sqlite3.Row
-    try:
-        with con:  # commits on success, rolls back on error
-            yield con
-    finally:
-        con.close()
+def may_confirm(user: User, recipient: str, giver: str, message: str) -> None:
+    """The recipient confirms; an admin may step in, but never for their own item."""
+    own = user.name.casefold()
+    if own == giver.casefold() or (own != recipient.casefold() and not user.is_admin):
+        raise HTTPException(403, message)
 
 
 def normalise(text: str) -> str:
@@ -154,16 +132,6 @@ def same_area(a: str, b: str) -> bool:
     """Treats "Ikeja" and "Ikeja, Lagos" as the same place."""
     x, y = need_model.resolve(a), need_model.resolve(b)
     return x == y if x and y and x[0] and y[0] else same(a, b)
-
-
-def add_new_columns(con):
-    """Upgrades a database created before categories and price bands existed."""
-    for table in ("requests", "listings"):
-        columns = [c[1] for c in con.execute(f"PRAGMA table_info({table})")]
-        if "category" not in columns:
-            con.execute(f"ALTER TABLE {table} ADD COLUMN category TEXT NOT NULL DEFAULT 'Books'")
-        if "price" not in columns:
-            con.execute(f"ALTER TABLE {table} ADD COLUMN price TEXT NOT NULL DEFAULT 'Medium'")
 
 
 def seed(con):
@@ -191,7 +159,6 @@ def seed(con):
               ("impact", "Sample School E", "Nigeria", "Ikeja, Lagos", "SS2 Physics textbook", "SS2", "WAEC", 10)]:
         con.execute("INSERT INTO requests(mode,requester,country,area,title,level,syllabus,quantity,remaining,verified)"
                     " VALUES(?,?,?,?,?,?,?,?,?,1)", (*r, r[-1]))
-    con.execute("INSERT INTO grants(user,credits,note) VALUES('Demo Reader',100,'Sample credits for the demo')")
     listings = [
         ("Sample Donor", "Nigeria", "Yaba", "Phy book SS2", "SS2", "WAEC", 2021, "Good", 12),
         ("Sample Neighbour", "Nigeria", "Surulere, Lagos", "Chem textbook", "SS2", "WAEC", 2022, "Like New", 1),
@@ -212,11 +179,11 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
     router = APIRouter(prefix="/api/exchange", tags=["exchange"])
     by_name = {str(r["entity"]).casefold(): r for r in profiles.to_dict("records")}
 
-    with db() as con:
-        con.executescript(SCHEMA)
-        add_new_columns(con)
+    create_tables()
+    with db(lock=True) as con:
         seed(con)
-        upgrade_levels(con)
+        if not POSTGRES:
+            upgrade_levels(con)
 
     def multiplier_for(score: float) -> float:
         return round(1 + 2 * score / 100, 2)
@@ -294,7 +261,7 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         sold = "FROM orders o JOIN listings l ON l.id=o.listing_id WHERE lower(l.donor)=lower(?)"
         earned = (total(f"SELECT COALESCE(SUM(d.credits),0) {mine} AND d.status='released'")
                   + total(f"SELECT COALESCE(SUM(o.credits),0) {sold} AND o.status='completed'")
-                  + total("SELECT COALESCE(SUM(credits),0) FROM grants WHERE lower(user)=lower(?)"))
+                  + total('SELECT COALESCE(SUM(credits),0) FROM grants WHERE lower("user")=lower(?)'))
         spent = total("SELECT COALESCE(SUM(credits),0) FROM orders WHERE lower(buyer)=lower(?) AND status!='cancelled'")
         pending = (total(f"SELECT COALESCE(SUM(d.credits),0) {mine} AND d.status='pending'")
                    + total(f"SELECT COALESCE(SUM(o.credits),0) {sold} AND o.status='pending'"))
@@ -332,7 +299,7 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         states = [with_rates({**s, "state_score": s["score"], **blended(country_score, s)}) for s in need_model.ranking()]
         return {"states": states, "country_score": round(country_score, 1),
                 "model": {"type": "Monotonic gradient boosting", "mean_error": round(need_model.MEAN_ERROR, 1),
-                          "source": "2021 Multiple Indicator Cluster Survey (NBS and UNICEF), state level"}}
+                          "source": need_model.SOURCE}}
 
     @router.get("/regions")
     def region_counts():
@@ -348,13 +315,13 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
     def nigeria_places():
         return need_model.places()
 
-    @router.get("/wallet/{user}")
-    def wallet(user: str):
+    @router.get("/wallet")
+    def wallet(user: User = Depends(require_user)):
         with db() as con:
             orders = [dict(r) for r in con.execute(
                 "SELECT o.*, l.title, l.donor FROM orders o JOIN listings l ON l.id=o.listing_id "
-                "WHERE lower(o.buyer)=lower(?) ORDER BY o.id DESC", (user.strip(),))]
-            return {**wallet_of(con, user.strip()), "orders": orders}
+                "WHERE lower(o.buyer)=lower(?) ORDER BY o.id DESC", (user.name,))]
+            return {**wallet_of(con, user.name), "orders": orders}
 
     @router.get("/shop")
     def shop():
@@ -363,27 +330,27 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         return [{**r, "cost": item_cost(r)} for r in rows]
 
     @router.post("/orders", status_code=201)
-    def order(body: NewOrder):
-        with db() as con:
-            con.execute("BEGIN IMMEDIATE")  # stops credits or an item being used twice
+    def order(body: NewOrder, user: User = Depends(require_user)):
+        with db(lock=True) as con:  # stops credits or an item being used twice
             listing = get(con, "listings", body.listing_id)
             if listing["available"] < 1:
                 raise HTTPException(409, "This item has just been taken.")
-            if same(listing["donor"], body.buyer):
+            if same(listing["donor"], user.name):
                 raise HTTPException(409, "You cannot get your own item.")
             cost = item_cost(listing)
-            if wallet_of(con, body.buyer)["balance"] < cost:
+            if wallet_of(con, user.name)["balance"] < cost:
                 raise HTTPException(409, f"You need {cost} credits. Donate or swap items to earn more.")
-            cur = con.execute("INSERT INTO orders(buyer,listing_id,credits,status) VALUES(?,?,?,'pending')",
-                              (body.buyer, listing["id"], cost))
+            new_id = insert(con, "orders", {"buyer": user.name, "listing_id": listing["id"], "credits": cost,
+                                            "status": "pending"})
             con.execute("UPDATE listings SET available=available-1 WHERE id=?", (listing["id"],))
-            return get(con, "orders", cur.lastrowid)
+            return get(con, "orders", new_id)
 
     @router.post("/orders/{order_id}/confirm")
-    def confirm_order(order_id: int, body: OrderReceipt):
-        with db() as con:
-            con.execute("BEGIN IMMEDIATE")
+    def confirm_order(order_id: int, body: OrderReceipt, user: User = Depends(require_user)):
+        with db(lock=True) as con:
             found = get(con, "orders", order_id)
+            seller = get(con, "listings", found["listing_id"])["donor"]
+            may_confirm(user, found["buyer"], seller, "Only the buyer can confirm this order.")
             if found["status"] != "pending":
                 raise HTTPException(409, "This order has already been closed.")
             con.execute("UPDATE orders SET status=? WHERE id=?", ("completed" if body.received else "cancelled", order_id))
@@ -400,40 +367,19 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         return sorted(rows, key=lambda r: (r["mode"] != "impact", -(r["need"]["score"] or -1), r["id"]))
 
     @router.post("/requests", status_code=201)
-    def add_request(body: NewRequest):
-        data = body.model_dump()
+    def add_request(body: NewRequest, user: User = Depends(require_user)):
+        data = {**body.model_dump(), "requester": user.name}
         # Impact requests wait for verification before anything can be sent.
         data.update(remaining=body.quantity, verified=int(body.mode == "local"))
         with db() as con:
-            cur = con.execute(f"INSERT INTO requests({','.join(data)}) VALUES({','.join('?' * len(data))})",
-                              tuple(data.values()))
-            return get(con, "requests", cur.lastrowid)
-
-    @router.get("/admin")
-    def admin_status():
-        return {"locked": bool(os.getenv("ADMIN_CODE"))}
-
-    @router.post("/requests/{request_id}/verify")
-    def verify(request_id: int, body: Verification | None = None):
-        """A hub or NGO confirms that a school exists.
-
-        With ADMIN_CODE set on the server, only someone with the code can do this. It is a
-        basic lock, not user security; without it, verification is open for demos.
-        """
-        code = os.getenv("ADMIN_CODE", "").strip()
-        if code and not hmac.compare_digest((body.code if body else "").encode(), code.encode()):
-            raise HTTPException(403, "Wrong or missing admin code.")
-        with db() as con:
-            get(con, "requests", request_id)
-            con.execute("UPDATE requests SET verified=1 WHERE id=?", (request_id,))
-            return get(con, "requests", request_id)
+            return get(con, "requests", insert(con, "requests", data))
 
     @router.get("/mine")
-    def mine(name: str):
+    def mine(user: User = Depends(require_user)):
         with db() as con:
             def rows(table, column):
                 return [dict(r) for r in con.execute(
-                    f"SELECT * FROM {table} WHERE lower({column})=lower(?) ORDER BY id DESC", (name.strip(),))]
+                    f"SELECT * FROM {table} WHERE lower({column})=lower(?) ORDER BY id DESC", (user.name,))]
             return {"requests": rows("requests", "requester"), "listings": rows("listings", "donor")}
 
     @router.get("/requests/{request_id}/matches")
@@ -461,20 +407,19 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
         return sorted(found, key=lambda x: (-x["match_score"], -CONDITION_ORDER.index(x["condition"])))
 
     @router.post("/listings", status_code=201)
-    def add_listing(body: NewListing):
-        data = body.model_dump()
+    def add_listing(body: NewListing, user: User = Depends(require_user)):
+        data = {**body.model_dump(), "donor": user.name}
         data["available"] = body.quantity
         with db() as con:
-            cur = con.execute(f"INSERT INTO listings({','.join(data)}) VALUES({','.join('?' * len(data))})",
-                              tuple(data.values()))
-            return get(con, "listings", cur.lastrowid)
+            return get(con, "listings", insert(con, "listings", data))
 
     @router.post("/deliveries", status_code=201)
-    def send(body: NewDelivery):
-        with db() as con:
-            con.execute("BEGIN IMMEDIATE")  # stops two people sending the same books
+    def send(body: NewDelivery, user: User = Depends(require_user)):
+        with db(lock=True) as con:  # stops two people sending the same books
             request = get(con, "requests", body.request_id)
             listing = get(con, "listings", body.listing_id)
+            if not same(listing["donor"], user.name):
+                raise HTTPException(403, "You can only send items you listed.")
             if not request["verified"]:
                 raise HTTPException(409, "This school has not been verified yet.")
             score = match_score(request, listing)
@@ -485,15 +430,15 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
             credits = credits_for(request["mode"], quantity, multiplier, score, listing["condition"], request["price"])
             used = con.execute(
                 "SELECT COALESCE(SUM(d.credits),0) FROM deliveries d JOIN listings l ON l.id=d.listing_id "
-                "WHERE lower(l.donor)=lower(?) AND d.status!='disputed' AND date(d.created)=date('now')",
-                (listing["donor"],)).fetchone()[0]
+                "WHERE lower(l.donor)=lower(?) AND d.status!='disputed' AND substr(d.created,1,10)=?",
+                (listing["donor"], datetime.now(timezone.utc).date().isoformat())).fetchone()[0]
             credits = max(0, min(credits, DAILY_CAP - used))
-            cur = con.execute("INSERT INTO deliveries(request_id,listing_id,quantity,match_score,multiplier,credits,status)"
-                              " VALUES(?,?,?,?,?,?,'pending')",
-                              (request["id"], listing["id"], quantity, round(score, 2), multiplier, credits))
+            new_id = insert(con, "deliveries", {
+                "request_id": request["id"], "listing_id": listing["id"], "quantity": quantity,
+                "match_score": round(score, 2), "multiplier": multiplier, "credits": credits, "status": "pending"})
             con.execute("UPDATE requests SET remaining=remaining-? WHERE id=?", (quantity, request["id"]))
             con.execute("UPDATE listings SET available=available-? WHERE id=?", (quantity, listing["id"]))
-            return get(con, "deliveries", cur.lastrowid)
+            return get(con, "deliveries", new_id)
 
     @router.get("/deliveries")
     def list_deliveries():
@@ -503,10 +448,12 @@ def create_router(profiles: pd.DataFrame) -> APIRouter:
                 "JOIN requests r ON r.id=d.request_id JOIN listings l ON l.id=d.listing_id ORDER BY d.id DESC")]
 
     @router.post("/deliveries/{delivery_id}/confirm")
-    def confirm(delivery_id: int, body: Receipt):
-        with db() as con:
-            con.execute("BEGIN IMMEDIATE")
+    def confirm(delivery_id: int, body: Receipt, user: User = Depends(require_user)):
+        with db(lock=True) as con:
             delivery = get(con, "deliveries", delivery_id)
+            may_confirm(user, get(con, "requests", delivery["request_id"])["requester"],
+                        get(con, "listings", delivery["listing_id"])["donor"],
+                        "Only the recipient can confirm this delivery.")
             if delivery["status"] != "pending":
                 raise HTTPException(409, "This delivery has already been closed.")
             listing = get(con, "listings", delivery["listing_id"])

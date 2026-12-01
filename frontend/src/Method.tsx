@@ -23,7 +23,7 @@ export default function Method({ countries }: { countries: Country[] }) {
         <p>A monotonic gradient boosting model learns the average of six gaps: children not completing, and not attending,
           primary, junior secondary and senior secondary school. A bigger gap can never lower the score. Shapley values show
           what moved each state's score. Because it learns our own rule, it is a proof of concept, not a validated predictor.</p>
-        <p>As a check, its ranking of the 37 states agrees closely with Global Data Lab's years of schooling (rank
+        <p>As a check on the original 2021 data, its ranking of the 37 states agrees closely with Global Data Lab's years of schooling (rank
           correlation 0.96, fewer years meaning more need). The two sources may draw on some of the same surveys.</p>
         <p>For credits, a Nigerian area uses the average of Nigeria's country score and its state score. That average is a
           policy choice. Local governments use their state's figures.</p>
@@ -53,14 +53,14 @@ export default function Method({ countries }: { countries: Country[] }) {
           <li>Country scores: the competition's education datasets (share with no formal education, learning-adjusted school years, enrolment by sex)</li>
           <li>Regions: Global Data Lab, Subnational Human Development Index, mean years of schooling (globaldatalab.org/shdi)</li>
           <li>Out-of-school figures are shown but not scored, because they are raw counts</li>
-          <li>Nigeria states: 2021 Multiple Indicator Cluster Survey, National Bureau of Statistics and UNICEF. Borno covers 7 local governments only.</li>
+          <li>Nigeria states: 2021 Multiple Indicator Cluster Survey, National Bureau of Statistics and UNICEF. Borno covers 7 local governments only. An admin can upload newer figures; the Need scores page names the source in use.</li>
         </ul>
         {countries.length > 0 && <p>{scored.length} of {countries.length} countries and territories have a score.
           {' '}{low} of those are marked low confidence because data is missing or old.</p>}
       </section>
       <section className="panel">
         <h3>Prototype limits</h3>
-        <p>There are no user accounts yet. Names are not verified, and delivery confirmations and learning scores are not
+        <p>Accounts use email and password, but real identities are not checked, and delivery confirmations and learning scores are not
           protected. Use sample information only.</p>
       </section>
     </div>

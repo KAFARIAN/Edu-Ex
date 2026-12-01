@@ -1,6 +1,9 @@
 import numpy as np
-from test_exchange import X, client
+from conftest import as_user, ask, client, offer
+from test_exchange import X
+
 from app import need_model
+from app.store import db
 
 
 def test_all_states_and_local_governments():
@@ -33,18 +36,22 @@ def test_higher_need_earns_more():
 
 
 def test_spend_credits_on_a_book():
-    item = client.post(f"{X}/listings", json=dict(donor="Seller One", country="Nigeria", area="Ikeja, Lagos",
-                       title="Chemistry", level="SS1", syllabus="WAEC", edition_year=2022, condition="Good",
-                       quantity=1, price="High")).json()
-    body = {"buyer": "Demo Reader", "listing_id": item["id"]}
-    assert client.post(f"{X}/orders", json={**body, "buyer": "Nobody Here"}).status_code == 409
-    order = client.post(f"{X}/orders", json=body).json()
+    item = offer(donor="Seller One", country="Nigeria", area="Ikeja, Lagos", title="Chemistry", level="SS1",
+                 syllabus="WAEC", edition_year=2022, condition="Good", quantity=1, price="High")
+    body = {"listing_id": item["id"]}
+    buyer, seller = as_user("Book Buyer"), as_user("Seller One")
+    with db() as con:
+        con.execute('INSERT INTO grants("user",credits,note) VALUES(?,?,?)', ("Book Buyer", 100, "test"))
+    assert client.post(f"{X}/orders", json=body, headers=as_user("No Credits")).status_code == 409
+    order = client.post(f"{X}/orders", json=body, headers=buyer).json()
     assert order["credits"] == 27
-    assert client.get(f"{X}/wallet/Demo Reader").json()["balance"] == 73
-    assert client.get(f"{X}/wallet/Seller One").json() == {"balance": 0, "pending": 27, "orders": []}
-    assert client.post(f"{X}/orders", json=body).status_code == 409  # taken
-    client.post(f"{X}/orders/{order['id']}/confirm", json={"received": True})
-    assert client.get(f"{X}/wallet/Seller One").json()["balance"] == 27
+    assert client.get(f"{X}/wallet", headers=buyer).json()["balance"] == 73
+    assert client.get(f"{X}/wallet", headers=seller).json() == {"balance": 0, "pending": 27, "orders": []}
+    assert client.post(f"{X}/orders", json=body, headers=buyer).status_code == 409  # taken
+    url = f"{X}/orders/{order['id']}/confirm"
+    assert client.post(url, json={"received": True}, headers=seller).status_code == 403
+    assert client.post(url, json={"received": True}, headers=buyer).status_code == 200
+    assert client.get(f"{X}/wallet", headers=seller).json()["balance"] == 27
 
 
 def test_unknown_area_earns_no_bonus():
@@ -52,11 +59,10 @@ def test_unknown_area_earns_no_bonus():
 
 
 def test_area_spellings_match_for_local_swaps():
-    request = client.post(f"{X}/requests", json=dict(mode="local", requester="Near Student", country="Nigeria",
-                          area="Ikeja", title="History", level="SS1", syllabus="WAEC", quantity=1)).json()
-    item = client.post(f"{X}/listings", json=dict(donor="Near Donor", country="Nigeria", area="Ikeja, Lagos",
-                       title="History", level="SS1", syllabus="WAEC", edition_year=2022, condition="Good",
-                       quantity=1)).json()
+    request = ask(mode="local", requester="Near Student", country="Nigeria", area="Ikeja", title="History",
+                  level="SS1", syllabus="WAEC", quantity=1)
+    item = offer(donor="Near Donor", country="Nigeria", area="Ikeja, Lagos", title="History", level="SS1",
+                 syllabus="WAEC", edition_year=2022, condition="Good", quantity=1)
     assert item["id"] in [m["id"] for m in client.get(f"{X}/requests/{request['id']}/matches").json()]
 
 
@@ -68,34 +74,21 @@ def test_same_credit_rule_in_every_country():
 
 
 def test_class_codes_and_donating_across_borders():
-    ask = dict(mode="impact", requester="Chad School", country="Chad", area="Town", title="Physics",
-               level="G11", syllabus="WAEC", quantity=2)
-    request = client.post(f"{X}/requests", json=ask).json()
+    wanted = dict(mode="impact", requester="Chad School", country="Chad", area="Town", title="Physics",
+                  level="G11", syllabus="WAEC", quantity=2)
+    request = ask(**wanted)
     book = dict(donor="UK Donor", country="United Kingdom", area="Leeds", title="Physics textbook",
                 level="SS2", syllabus="WAEC", edition_year=2023, condition="Good", quantity=2)
-    item = client.post(f"{X}/listings", json=book).json()
+    item = offer(**book)
     assert item["level"] == "G11"  # old class name is still accepted
     assert item["id"] in [m["id"] for m in client.get(f"{X}/requests/{request['id']}/matches").json()]
-    national = client.post(f"{X}/requests", json={**ask, "syllabus": "National"}).json()
-    other = client.post(f"{X}/listings", json={**book, "syllabus": "National"}).json()
+    national = ask(**{**wanted, "syllabus": "National"})
+    other = offer(**{**book, "syllabus": "National"})
     assert other["id"] not in [m["id"] for m in client.get(f"{X}/requests/{national['id']}/matches").json()]
 
 
-def test_admin_code_protects_verification(monkeypatch):
-    request = client.post(f"{X}/requests", json=dict(mode="impact", requester="Locked School", country="Chad",
-                          area="Town", title="Maths", level="G7", syllabus="WAEC", quantity=2)).json()
-    url = f"{X}/requests/{request['id']}/verify"
-    monkeypatch.setenv("ADMIN_CODE", "test-code-123")
-    assert client.get(f"{X}/admin").json() == {"locked": True}
-    assert client.post(url).status_code == 403
-    assert client.post(url, json={"code": "wrong"}).status_code == 403
-    assert client.post(url, json={"code": "test-code-123"}).json()["verified"] == 1
-    monkeypatch.delenv("ADMIN_CODE")
-    assert client.get(f"{X}/admin").json() == {"locked": False}
-
-
 def test_my_items():
-    client.post(f"{X}/listings", json=dict(donor="Only Me", country="Chad", area="Town", title="Maths",
-                level="G7", syllabus="WAEC", edition_year=2022, condition="Good", quantity=1))
-    mine = client.get(f"{X}/mine", params={"name": "only me"}).json()
+    offer(donor="Only Me", country="Chad", area="Town", title="Maths", level="G7", syllabus="WAEC",
+          edition_year=2022, condition="Good", quantity=1)
+    mine = client.get(f"{X}/mine", headers=as_user("Only Me")).json()
     assert mine["requests"] == [] and [l["title"] for l in mine["listings"]] == ["Maths"]
